@@ -423,12 +423,15 @@ receipt of at most 32,768 bytes using these exact fields:
   from a positive scope: known metadata operations and traced CMake calls,
   reviewed native operations outside the package, and the recognized stock
   toolchain probes from the installed CMake modules before the first package
-  copy. The probes assume a trusted native toolchain and a fresh owned build;
+  copy. For example, the GNU ABI probe recognizes the inspected flag forms in
+  CMake 3.28 and 3.31, and the newer GNU linker and Ninja queries require the
+  exact version/help arguments and output-capture options for the cached tools.
+  These exceptions do not apply to project commands or other probe shapes.
+  The probes assume a trusted native toolchain and a fresh owned build;
   the producer does not qualify configured compiler launchers or toolchain
   files. It uses the CMake module root reported by the File API and cache;
-  it does not resolve
-  directory-copy mappings, read paths from trace arguments, or interpret
-  subprocess code. Retain unclassified operations and copy-command overrides,
+  it does not resolve directory-copy mappings, read paths from trace arguments,
+  or interpret subprocess code. Retain unclassified operations and copy-command overrides,
   even when they name neither Python file. For example, a native directory
   copy with `DESTINATION python` or a project `execute_process` that copies the
   directory can overwrite the package. Retain the competing record or omit

@@ -291,6 +291,22 @@ def calibration_bootstrap_process(module, args, cache, build):
     argv = args[1:]
     compiler = {cache.get('CMAKE_C_COMPILER'), cache.get('CMAKE_CXX_COMPILER')} - {None, ''}
     tool = argv[0] if argv else None
+    # CMake 3.31 splits GNU linker identification and capability probes
+    # across these modules. Match the complete argv, including capture options.
+    linker = cache.get('CMAKE_LINKER')
+    if module == 'Platform/Linker/GNU.cmake':
+        return bool(linker) and argv == [linker, '--help', 'OUTPUT_VARIABLE', '__linker_help',
+                                         'ERROR_VARIABLE', '__linker_help']
+    if module == 'Internal/CMakeDetermineLinkerId.cmake':
+        return bool(linker) and argv == [linker, '-v', 'OUTPUT_VARIABLE', 'linker_desc',
+                                         'ERROR_VARIABLE', 'linker_desc',
+                                         'OUTPUT_STRIP_TRAILING_WHITESPACE', 'ERROR_STRIP_TRAILING_WHITESPACE']
+    if module == 'Linker/GNU.cmake':
+        ninja = cache.get('CMAKE_MAKE_PROGRAM')
+        return ((bool(ninja) and argv == [ninja, '--version', 'OUTPUT_VARIABLE', '_ninja_version',
+                                         'ERROR_VARIABLE', '_ninja_version']) or
+                (bool(linker) and argv == [linker, '--help', 'OUTPUT_VARIABLE', '_linker_capabilities',
+                                          'ERROR_VARIABLE', '_linker_capabilities']))
     if module == 'CMakeDetermineSystem.cmake':
         return (argv[:1] in (['/usr/bin/uname'], ['/bin/uname']) and
                 argv[1:2] in (['-r'], ['-m']) and output_options(argv[2:]))
@@ -327,13 +343,20 @@ def calibration_bootstrap_compile(module, args, modules, build):
     """Allow only the observed C/C++ ABI and libc pthread configure probes."""
     if module == 'CMakeDetermineCompilerABI.cmake':
         for lang, ext in (('C', '.c'), ('CXX', '.cpp')):
-            if args[:10] == [f'CMAKE_{lang}_ABI_COMPILED', 'SOURCES',
-                             modules + f'CMake{lang}CompilerABI{ext}', 'CMAKE_FLAGS',
-                             f'-DEXE_LINKER_FLAGS=-v;-DCMAKE_{lang}_STANDARD_LIBRARIES=',
-                             '--no-warn-unused-cli', 'COMPILE_DEFINITIONS', '-v', 'OUTPUT_VARIABLE', 'OUTPUT']:
-                return (len(args) == 16 and args[10] == 'COPY_FILE' and
-                        calibration_other_output(args[11], build / 'CMakeFiles') and
-                        args[12:] == ['COPY_FILE_ERROR', '_copy_error', '__CMAKE_INTERNAL', 'ABI'])
+            libraries = f'-DCMAKE_{lang}_STANDARD_LIBRARIES='
+            if args[:4] != [f'CMAKE_{lang}_ABI_COMPILED', 'SOURCES',
+                            modules + f'CMake{lang}CompilerABI{ext}', 'CMAKE_FLAGS']:
+                continue
+            # Observed GNU ABI flags in 3.28 and 3.31; not arbitrary compiler
+            # flags or CMake cache assignments from a trace argument.
+            if args[4:5] not in ([f'-DEXE_LINKER_FLAGS=-v;{libraries}'],
+                                 [f'{libraries};-DEXE_LINKER_FLAGS=-v -Wl,-v']):
+                return False
+            return (len(args) == 16 and args[5:11] == ['--no-warn-unused-cli', 'COMPILE_DEFINITIONS', '-v',
+                                                       'OUTPUT_VARIABLE', 'OUTPUT', 'COPY_FILE'] and
+                    calibration_other_output(args[11], build / 'CMakeFiles') and
+                    Path(args[11]).name == f'CMakeDetermineCompilerABI_{lang}.bin' and
+                    args[12:] == ['COPY_FILE_ERROR', '_copy_error', '__CMAKE_INTERNAL', 'ABI'])
     return module == 'Internal/CheckSourceCompiles.cmake' and args == [
         'CMAKE_HAVE_LIBC_PTHREAD', 'SOURCE_FROM_VAR', 'src.c', '_source',
         'COMPILE_DEFINITIONS', '-DCMAKE_HAVE_LIBC_PTHREAD', '', '', '',
