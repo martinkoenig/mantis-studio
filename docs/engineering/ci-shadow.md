@@ -680,6 +680,14 @@ No additional CTest family, workflow, filtering, local-final-gate change or
 product/native execution is introduced. `execution_authorized=false`,
 `closure_complete=false` and unconditional FULL remain binding.
 
+## Full-outcome feedback comparison (record-only)
+
+The [feedback companion and original-evidence report](ci-shadow-feedback.md)
+join this unchanged replay path to pinned original CTest outcomes and their
+recorded cost. Missing historical configured evidence remains UNKNOWN, never a
+diagnostic MISS or fabricated complete join. It does not execute a plan, alter
+FULL or qualify selective wall time, historical effectiveness or whole #110.
+
 ## Integration boundary
 
 Architecture's existing five jobs now invoke `tools/ci_shadow_observation.py`
