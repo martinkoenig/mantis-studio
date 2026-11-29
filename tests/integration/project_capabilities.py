@@ -206,18 +206,23 @@ class Startup:
                 self.data['budget_exhausted'] = True
 
     def checkpoint(self, args, terminal=False):
-        if self.data['budget_exhausted']:
-            return
         ms = self.ms(time.monotonic_ns())
-        index = self.index
-        while self.index < len(CHECKPOINTS) and CHECKPOINTS[self.index] <= ms:
-            self.index += 1
-        if not terminal and self.index == index:
-            return
-        # Do not catch up on missed intervals. A sample is not atomic.
-        label = 'terminal' if terminal else str(CHECKPOINTS[self.index - 1])
-        # Walking both kernel TCP tables dominates cost. Keep inexpensive
-        # project/process probes on schedule but reserve half for terminal.
+        if terminal:
+            # Take one size-capped sample even if periodic work spent its
+            # wall budget. Record the time even if the sample is unavailable.
+            self.data['terminal_ms'] = ms
+            label = 'terminal'
+        else:
+            if self.data['budget_exhausted']:
+                return
+            index = self.index
+            while self.index < len(CHECKPOINTS) and CHECKPOINTS[self.index] <= ms:
+                self.index += 1
+            if self.index == index:
+                return
+            label = str(CHECKPOINTS[self.index - 1])
+        # Do not catch up on missed intervals. A sample is not atomic. Skip
+        # expensive TCP table walks first as the periodic budget runs down.
         sample_listener = terminal or self.cost < OBSERVATION_NS // 2
         with self.observe():
             sample = peer_checkpoint(*args, sample_listener=sample_listener)
@@ -225,10 +230,10 @@ class Startup:
                                                    errors=self.data['errors'].copy(), **sample)
 
     def error(self, error, mantis):
-        if self.data['budget_exhausted']:
-            return
+        # Classify each failed exchange independently of periodic sampling.
+        # The readiness loop bounds the number of errors and we cap the walk.
+        label = 'unknown'
         with self.observe():
-            label = 'unknown'
             if isinstance(error, mantis.MantisError):
                 label = 'response'
             else:
@@ -245,13 +250,12 @@ class Startup:
                         label = 'response'
                         break
                     tb = tb.tb_next
-            self.data['errors'][label] += 1
+        self.data['errors'][label] += 1
 
     def snapshot(self, reply, project):
-        if not self.data['budget_exhausted']:
-            with self.observe():
-                if reply.project_path:
-                    self.data['identity'] = 'expected' if reply.project_path == str(project) else 'other'
+        with self.observe():
+            if reply.project_path:
+                self.data['identity'] = 'expected' if reply.project_path == str(project) else 'other'
 
 
 def receipt(args):
@@ -285,6 +289,18 @@ def publish(out, build, report):
     except Exception:
         return False
     return True
+
+
+@contextmanager
+def retain_failure(out, build, report):
+    try:
+        yield
+    except BaseException:
+        # This context unwinds before the owned processes and logs. A slow
+        # teardown must not leave an already-classified failure as pending.
+        report['result'] = 'failure'
+        publish(out, build, report)
+        raise
 
 
 def prepare_output(build, negative):
@@ -369,7 +385,7 @@ def run_fixture(args, build, out, report, mantis, w):
                 daemon_fds = (gate_daemon.fileno(),)
         daemon_command += ['--project', str(root / 'A.mantis'), '--plugins',
                            str(build / ('plugins' if args.negative_writer else 'project-capabilities-plugins'))]
-        with fixture_resources() as resources:
+        with fixture_resources() as resources, retain_failure(out, build, report):
             daemon = locked = proc = writer_lock = None
 
             def retire():
@@ -426,12 +442,13 @@ def run_fixture(args, build, out, report, mantis, w):
                     data['attempts'] += 1
                     try:
                         reply = lc.snapshot()
-                        startup.snapshot(reply, project)
-                        data['outcome'] = 'snapshot-returned'
-                        break
                     except (OSError, mantis.MantisError) as error:
                         startup.error(error, mantis)
                         time.sleep(.03)
+                    else:
+                        data['outcome'] = 'snapshot-returned'
+                        startup.snapshot(reply, project)
+                        break
                 else:
                     data['outcome'] = 'deadline'
                     raise AssertionError('Locked peer startup deadline')
@@ -442,10 +459,7 @@ def run_fixture(args, build, out, report, mantis, w):
                     data['outcome'] = 'spawn-failed'
                 raise
             finally:
-                # Take the terminal checkpoint before owned teardown. A timeout
-                # at the outer CTest limit may leave the earlier pending receipt.
                 with suppress(Exception):
-                    data['terminal_ms'] = startup.ms(time.monotonic_ns())
                     startup.checkpoint((locked, binary, project, locked_port, locked_stream,
                                         daemon, main_log, port), terminal=True)
             # Persist completed Locked evidence outside the snapshot exchange.
