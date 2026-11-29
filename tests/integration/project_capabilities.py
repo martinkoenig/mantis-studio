@@ -1,6 +1,7 @@
 """Audit actual mantisd through the public C++ Client in an isolated temp project."""
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
+from typing import Any
 import argparse
 import errno
 import json
@@ -293,15 +294,29 @@ def publish(out, build, report):
     return True
 
 
-@contextmanager
-def retain_failure(out, build, report):
+def write_notice(message):
+    # One small, fixed ASCII line, without buffered output that can sit
+    # behind a held probe or fail again when stderr closes.
+    data = (message + '\n').encode('ascii')
     try:
-        yield
+        return os.write(sys.stderr.fileno(), data) == len(data)
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+@contextmanager
+def retain_failure(out, build, report, notify_failure):
+    def save_failure():
+        report['result'] = 'failure'
+        if not publish(out, build, report):
+            notify_failure()
+
+    try:
+        yield save_failure
     except BaseException:
         # This context unwinds before the owned processes and logs. A slow
         # teardown must not leave an already-classified failure as pending.
-        report['result'] = 'failure'
-        publish(out, build, report)
+        save_failure()
         raise
 
 
@@ -381,7 +396,7 @@ def stop_process(process, group=False):
         process.wait(timeout=5)
 
 
-def run_fixture(args, build, out, report, mantis, w):
+def run_fixture(args, build, out, report, mantis, w, notify_failure):
     with fixture_resources() as fixture:
         # Keep fixture raw data off every upload path, including if TMPDIR is
         # configured inside this build's recursive UI artifact tree.
@@ -410,7 +425,7 @@ def run_fixture(args, build, out, report, mantis, w):
                 daemon_fds = (gate_daemon.fileno(),)
         daemon_command += ['--project', str(root / 'A.mantis'), '--plugins',
                            str(build / ('plugins' if args.negative_writer else 'project-capabilities-plugins'))]
-        with fixture_resources() as resources, retain_failure(out, build, report):
+        with fixture_resources() as resources, retain_failure(out, build, report, notify_failure) as save_failure:
             daemon = locked = proc = writer_lock = None
 
             def retire():
@@ -482,10 +497,9 @@ def run_fixture(args, build, out, report, mantis, w):
                     data['outcome'] = 'snapshot-exception'
                 elif data['outcome'] == 'spawn-incomplete':
                     data['outcome'] = 'spawn-failed'
-                # The outcome is already known. An optional terminal read
-                # may block, so make it an enrichment of the saved failure.
-                report['result'] = 'failure'
-                publish(out, build, report)
+                # Save the known failure (or report it on stderr if the
+                # receipt write failed) before the optional terminal read.
+                save_failure()
                 raise
             finally:
                 with suppress(Exception):
@@ -601,8 +615,22 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     out = None
-    report = None
+    report: dict[str, Any] | None = None
     status = 1
+    failure_reported = False
+
+    def notify_failure():
+        nonlocal failure_reported
+        if failure_reported:
+            return
+        # The console is retained by CTest and CI. Only fixed labels go
+        # here, never exception text, protobufs or child output.
+        if report is not None and report['phase'] == 'locked-snapshot':
+            phase = report['locked']['outcome']
+        else:
+            phase = report['phase'] if report is not None else 'setup'
+        failure_reported = write_notice('Project capabilities failed: ' + phase)
+
     try:
         parser = Parser(prog='project_capabilities.py')
         parser.add_argument('build', type=Path)
@@ -620,7 +648,7 @@ def main():
         sys.path.insert(0, str(build / 'python'))
         import mantis
         from mantis import mantis_pb2 as w
-        run_fixture(args, build, out, report, mantis, w)
+        run_fixture(args, build, out, report, mantis, w, notify_failure)
         report.update(result='pass', phase='complete')
         status = 0
     except SystemExit as error:
@@ -634,15 +662,9 @@ def main():
         if report is not None and status != 0:
             report['result'] = 'failure'
         if out is not None and not publish(out, build, report):
-            print('Project capabilities receipt unavailable', file=sys.stderr)
-    # CTest and the recursive Studio upload also retain the fixture console.
-    # Never propagate raw exception text, protobufs or child output to it.
+            write_notice('Project capabilities receipt unavailable')
     if status != 0:
-        if report is not None and report['phase'] == 'locked-snapshot':
-            phase = report['locked']['outcome']
-        else:
-            phase = report['phase'] if report is not None else 'setup'
-        print('Project capabilities failed: ' + phase, file=sys.stderr)
+        notify_failure()
     return status
 
 
