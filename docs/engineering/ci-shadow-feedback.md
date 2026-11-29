@@ -14,8 +14,9 @@ python3 -B tools/ci_shadow_feedback.py --evidence PRIVATE_EVIDENCE.json \
 
 Input `ci110-feedback-evidence-v1` has exactly `schema` and `cases` (one to eight).
 Every file reference is exactly `{ "path": RELATIVE_FILE, "sha256": SHA256 }`.
-References are relative to their containing evidence document, except the selected
-corpus case's references, which retain their original corpus-relative names.
+Every feedback reference, including expectation basis and provider records, is
+relative to the top-level evidence directory. The selected corpus case's
+references instead retain their original corpus-relative names.
 
 Each case has exactly:
 
