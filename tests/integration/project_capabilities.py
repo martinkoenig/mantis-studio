@@ -21,6 +21,7 @@ OBSERVATION_NS = 25_000_000
 MAX_MS = 45_000
 MARKER_BYTES = 8192
 TCP_BYTES = 128 * 1024
+GDB_TRACE_BYTES = 64 * 1024
 
 
 def bounded_read(path, limit):
@@ -259,14 +260,15 @@ class Startup:
 
 
 def receipt(args):
-    return dict(version=1, case='negative-writer' if args.negative_writer else 'public',
+    return dict(version=2, case='negative-writer' if args.negative_writer else 'public',
                 main='gated' if not args.negative_writer and sys.platform.startswith('linux') else 'stock',
                 result='pending', phase='setup', locked=dict(
                     outcome='not-started', identity=UNKNOWN, spawn_return_ms=None, terminal_ms=None,
                     attempts=0, observer_us=0, budget_exhausted=False, observer_error=False,
                     errors=dict(refused=0, connect=0, response=0, unknown=0),
                     checkpoints={k: None for k in ('0', '100', '250', '1000', '2000', 'terminal')}),
-                client=dict(exit='not-started', attempted='unobserved', completed='unobserved'),
+                client=dict(mode='gdb' if args.gdb_client else 'direct', exit='not-started',
+                            attempted='unobserved', completed='unobserved'),
                 controls=dict(locked_busy=False, gate_entered=False, gate_released=False,
                               replay_completed=False, writer_saturated=False, recoverable=False,
                               replay_refused=False))
@@ -331,6 +333,29 @@ def record_client(report, trace, stages, attempted, returncode, timed_out):
                             completed=completed if completed in STAGES else 'unobserved')
     report['controls']['locked_busy'] = 'Refusal: Project already open by another runtime' in trace.splitlines()
     report['controls']['replay_completed'] = ('end', 'replay-completion') in stages
+
+
+def retain_debugger_trace(build, trace, token, returncode, timed_out):
+    # Explicit local use only. Neither this file nor its raw text goes to
+    # the capability or recursive UI carriers or to the fixture console.
+    header = f'gdb wrapper returncode={returncode} timed_out={timed_out}\n'.encode('ascii')
+    data = trace.replace(token, '[redacted]').encode('utf-8', errors='replace')
+    if len(header) + len(data) > GDB_TRACE_BYTES:
+        header += b'[earlier output truncated]\n'
+        tail = data[-(GDB_TRACE_BYTES - len(header)):]
+        data = tail.decode('utf-8', errors='ignore').encode('utf-8')
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=build, prefix='.capabilities-gdb-', suffix='.log',
+                                         delete=False) as file:
+            path = Path(file.name)
+            file.write(header)
+            file.write(data)
+    except OSError:
+        if path is not None:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
+        print('Project capabilities debugger trace unavailable', file=sys.stderr)
 
 
 @contextmanager
@@ -457,6 +482,10 @@ def run_fixture(args, build, out, report, mantis, w):
                     data['outcome'] = 'snapshot-exception'
                 elif data['outcome'] == 'spawn-incomplete':
                     data['outcome'] = 'spawn-failed'
+                # The outcome is already known. An optional terminal read
+                # may block, so make it an enrichment of the saved failure.
+                report['result'] = 'failure'
+                publish(out, build, report)
                 raise
             finally:
                 with suppress(Exception):
@@ -484,7 +513,7 @@ def run_fixture(args, build, out, report, mantis, w):
             if args.negative_writer:
                 command.append('--negative-writer')
             if args.gdb_client:
-                command = ['gdb', '--batch', '--return-child-result',
+                command = ['gdb', '-nx', '--batch', '--return-child-result',
                            '-ex', 'set pagination off', '-ex', 'set print frame-arguments none',
                            '-ex', 'set backtrace limit 32', '-ex', 'run',
                            '-ex', 'info program', '-ex', 'thread apply all bt', '--args', *command]
@@ -521,6 +550,8 @@ def run_fixture(args, build, out, report, mantis, w):
                 else:
                     proc.kill()
                 trace, _ = proc.communicate(timeout=5)
+            if args.gdb_client:
+                retain_debugger_trace(build, trace, env['MANTIS_TOKEN'], proc.returncode, timed_out)
             stages = re.findall(r'^STAGE (begin|end) (.+)$', trace, re.MULTILINE)
             attempted = next((v for phase, v in reversed(stages) if phase == 'begin'), None)
             with suppress(Exception):
@@ -575,9 +606,13 @@ def main():
     try:
         parser = Parser(prog='project_capabilities.py')
         parser.add_argument('build', type=Path)
-        parser.add_argument('--gdb-client', action='store_true')
+        parser.add_argument('--gdb-client', action='store_true',
+                            help='local only: save a private GDB trace as .capabilities-gdb-*.log in the build root')
         parser.add_argument('--negative-writer', action='store_true')
         args = parser.parse_args()
+        if args.gdb_client and (os.environ.get('CI') or os.environ.get('GITHUB_ACTIONS')):
+            print('Project capabilities debugger mode is local only', file=sys.stderr)
+            return 1
         build = args.build.resolve()
         report = receipt(args)
         out = prepare_output(build, args.negative_writer)
