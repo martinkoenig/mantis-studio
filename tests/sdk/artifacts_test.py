@@ -29,6 +29,16 @@ import venv
 import zipfile
 
 REPO = Path(__file__).resolve().parents[2]
+WORKFLOW_CONTROL_INPUTS = (
+    'tests/ci/docs_workflow_test.py',
+    'tests/ci/docs_ci_test.py',
+    'tests/ci/workflow_expression.py',
+    'tests/fixtures/ci/full-workflow-steps.json',
+    'tools/ci_qualification.py',
+    'tools/ci_docs.py',
+    'tools/ci_shadow.py',
+    'tools/ci_shadow_policy.py',
+)
 PROBE = Path(__file__).with_name('installed_probe.py')
 SCHEMA = REPO / 'protocol/protobuf/mantis.proto'
 EPOCH = '1700000000'
@@ -1082,6 +1092,7 @@ if __name__ == '__main__':
     identity = execution_identity(EXPECTED_MACHINE, EXPECTED_PYTHON)
     (WORK / 'execution.json').write_text(json.dumps(identity, indent=2) + '\n')
     inputs = [*sorted((REPO / 'sdk/python').rglob('*')), *sorted((REPO / 'tests/sdk').rglob('*')),
+              *(REPO / name for name in WORKFLOW_CONTROL_INPUTS),
               SCHEMA, REPO / '.github/workflows/python-sdk.yml',
               REPO / 'tests/ci/python_sdk_workflow_test.py',
               REPO / 'tests/ci/python_control_workflow_test.py',

@@ -680,6 +680,14 @@ No additional CTest family, workflow, filtering, local-final-gate change or
 product/native execution is introduced. `execution_authorized=false`,
 `closure_complete=false` and unconditional FULL remain binding.
 
+## Full-outcome feedback comparison (record-only)
+
+The [feedback companion and original-evidence report](ci-shadow-feedback.md)
+join this unchanged replay path to pinned original CTest outcomes and their
+recorded cost. Missing historical configured evidence remains UNKNOWN, never a
+diagnostic MISS or fabricated complete join. It does not execute a plan, alter
+FULL or qualify selective wall time, historical effectiveness or whole #110.
+
 ## Integration boundary
 
 Architecture's existing five jobs now invoke `tools/ci_shadow_observation.py`
@@ -729,3 +737,8 @@ this interface; workflow contracts live in `compiler_cache_test.py`'s existing
 PR/push CI remain required before publication/acceptance. Historical precision/
 recall require labelled actual outcomes; all-green jobs and seeded oracles cannot
 supply them.
+
+The owner-authorized [documentation exception](docs-only-ci.md) independently
+controls workflow applicability for audited develop documentation. Static and
+configured shadow projections still retain FULL and grant no execution authority;
+their artifacts are never proof that product work executed.

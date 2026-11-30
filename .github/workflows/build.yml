@@ -27,7 +27,31 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+        id: checkout
+      - name: Classify and validate committed documentation
+        id: docs-policy
+        env:
+          CI_WORKFLOW_PATH: ".github/workflows/build.yml"
+          DOCS_BASE: "${{ github.event.pull_request.base.sha || github.event.before }}"
+          DOCS_HEAD: "${{ github.event.pull_request.head.sha || github.event.after }}"
+          DOCS_TARGET_BRANCH: "${{ github.event.pull_request.base.ref || github.ref_name }}"
+          DOCS_EVENT_REPOSITORY: "${{ github.event.repository.full_name }}"
+          DOCS_BASE_REPOSITORY: "${{ github.event.pull_request.base.repo.full_name || github.repository }}"
+          CI_RUNNER: "${{ matrix.runner }}"
+          CI_STUDIO: "${{ matrix.studio }}"
+        run: python3 -B tools/ci_qualification.py start
+      - name: Lightweight documentation policy controls
+        id: docs-policy-tests
+        if: ${{ matrix.runner == 'ubuntu-24.04' && matrix.studio == 'OFF' }}
+        run: |
+          python3 -B tests/ci/docs_ci_test.py
+          python3 -B tests/ci/qualification_test.py
       - name: Dependencies
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: dependencies
         env:
           MANTIS_CI_RUNNER: ${{ matrix.runner }}
           MANTIS_CI_STUDIO: ${{ matrix.studio }}
@@ -45,9 +69,11 @@ jobs:
           sudo apt-get install --assume-yes ccache python3-yaml cmake ninja-build g++ libsqlite3-dev protobuf-compiler libprotobuf-dev nlohmann-json3-dev python3-protobuf libopencv-dev libopencv-contrib-dev "${studio_qt_packages[@]}" gdb
           dpkg-query -W libopencv-dev libopencv-contrib-dev | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prepare compiler cache
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         id: cache-config
         run: python3 tools/ci_ccache.py prepare --studio ${{ matrix.studio }} --sanitizer OFF
       - name: Restore compiler cache
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         id: cache-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -55,39 +81,59 @@ jobs:
           key: ${{ steps.cache-config.outputs.key }}
           restore-keys: ${{ steps.cache-config.outputs.prefix }}
       - name: Reset compiler cache counters
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: cache-reset
         run: python3 tools/ci_ccache.py reset
       - name: Check cache and workflow policy
-        if: ${{ runner.arch == 'X64' && matrix.studio == 'OFF' }}
-        run: python3 -B tests/ci/compiler_cache_test.py
+        id: cache-policy
+        if: ${{ (runner.arch == 'X64' && matrix.studio == 'OFF') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        run: |
+          python3 -B tests/ci/compiler_cache_test.py
+          python3 -B tests/ci/docs_workflow_test.py
       - name: Configure
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: configure
         run: cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMANTIS_BUILD_STUDIO=${{ matrix.studio }} -DPython3_EXECUTABLE=/usr/bin/python3 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         id: build
         run: python3 tools/ci_ccache.py build cmake --build build/ci --parallel 4
       - name: Test
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: test
         run: ctest --test-dir build/ci --output-on-failure
       - uses: actions/setup-python@v5
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-python
         with:
           python-version: "3.12"
       - name: Prepare installed local-daemon SDK tooling
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-tools
         run: |
           python -m venv build/live75-tools
           build/live75-tools/bin/python -m pip install --only-binary=:all: pip==25.1.1 build==1.2.2.post1 setuptools==75.8.2 wheel==0.45.1 protoc-wheel-0==21.11 protobuf==3.20.0 PyYAML==6.0.3
       - name: Check installed daemon fixture and workflow controls
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-controls
         run: |
           build/live75-tools/bin/python -B tests/sdk/live_daemon_test.py
           build/live75-tools/bin/python -B tests/ci/live_daemon_workflow_test.py
       - name: Qualify installed SDK against real local mantisd
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-qualification
         run: build/live75-tools/bin/python -B tests/sdk/live_daemon.py --runtime build/ci --work-dir build/live75-consumers
       - name: Retain installed daemon results
-        if: always()
+        id: sdk-results
+        if: ${{ (always()) && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/upload-artifact@v4
         with:
           name: live-sdk-${{ matrix.runner }}-${{ matrix.studio }}
           path: build/live75-consumers/results.json
           if-no-files-found: error
       - name: Record exact review revision
-        if: ${{ matrix.studio == 'ON' }}
+        id: ui-revision
+        if: ${{ (matrix.studio == 'ON') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -114,12 +160,14 @@ jobs:
           capture.joinpath('revision.json').write_text(receipt)
           PY
       - name: Repeat Home, Projects, Devices and Scan transition regressions
-        if: ${{ matrix.studio == 'ON' }}
+        id: ui-repeat
+        if: ${{ (matrix.studio == 'ON') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         run: |
           cp build/ci/Testing/Temporary/LastTest.log build/ci/ui-m1/full-ctest.log
           ctest --test-dir build/ci -R '^(studio-home-qml|studio-projects-qml|studio-projects-resize|studio-projects-scroll|studio-devices-qml|studio-devices-stress|studio-scan-qml|studio-scan-stress|studio-scan-surfaces|studio-ui-m0-qml)$' --repeat until-fail:3 --output-on-failure
       - name: Diagnose a failed UI route test
-        if: ${{ failure() && matrix.studio == 'ON' }}
+        id: ui-diagnostic
+        if: ${{ (failure() && matrix.studio == 'ON') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
@@ -138,7 +186,8 @@ jobs:
             fi
           done
       - name: Upload project capability diagnostics
-        if: ${{ always() }}
+        id: capability-diagnostics
+        if: ${{ (always()) && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/upload-artifact@v4
         with:
           name: project-capabilities-${{ matrix.runner }}-${{ matrix.studio }}
@@ -149,7 +198,8 @@ jobs:
             build/ci/ui-m2a/capabilities*/*-failure.log
             build/ci/ui-m2a/capabilities*/negative-result.log
       - name: Upload UI review evidence
-        if: ${{ always() && matrix.studio == 'ON' }}
+        id: ui-evidence
+        if: ${{ (always() && matrix.studio == 'ON') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/upload-artifact@v4
         with:
           name: ui-m0-${{ matrix.runner }}
@@ -165,11 +215,12 @@ jobs:
             build/ci/Testing/Temporary/LastTest.log
             docs/ui/evidence/
       - name: Bound trusted compiler cache snapshot
-        if: ${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}
+        id: cache-trim
+        if: ${{ (success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         run: python3 tools/ci_ccache.py trim
       - name: Save trusted compiler cache snapshot
         id: cache-save
-        if: ${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ (success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.cache-config.outputs.directory }}
@@ -178,14 +229,15 @@ jobs:
       # or suppress any validation, including when a prior step has failed.
       - name: Record static classifier observation
         id: ci-shadow-observation
-        if: ${{ always() }}
+        if: ${{ (always()) && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         env:
           SHADOW_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           SHADOW_HEAD: ${{ github.event.pull_request.head.sha }}
           SHADOW_PROFILE: ${{ matrix.runner }}-${{ matrix.studio }}
         run: python3 -B tools/ci_shadow_observation.py
       - name: Retain screened classifier observation
-        if: ${{ always() && steps.ci-shadow-observation.outcome == 'success' }}
+        id: shadow-upload
+        if: ${{ (always() && steps.ci-shadow-observation.outcome == 'success') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/upload-artifact@v4
         with:
           name: ci110-observation-${{ matrix.runner }}-${{ matrix.studio }}
@@ -193,26 +245,69 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compiler cache summary
-        if: ${{ always() && steps.cache-config.outcome == 'success' }}
+        id: cache-summary
+        if: ${{ (always() && steps.cache-config.outcome == 'success') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         env:
           CACHE_RESTORE: ${{ steps.cache-restore.outcome }}
           CACHE_EXACT_HIT: ${{ steps.cache-restore.outputs.cache-hit }}
           CACHE_SAVE: ${{ steps.cache-save.outcome }}
           BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
         run: python3 tools/ci_ccache.py summary
+      - name: Verify actual qualification result
+        id: qualification-result
+        if: ${{ always() }}
+        env:
+          CI_WORKFLOW_PATH: ".github/workflows/build.yml"
+          DOCS_BASE: "${{ github.event.pull_request.base.sha || github.event.before }}"
+          DOCS_HEAD: "${{ github.event.pull_request.head.sha || github.event.after }}"
+          DOCS_TARGET_BRANCH: "${{ github.event.pull_request.base.ref || github.ref_name }}"
+          DOCS_EVENT_REPOSITORY: "${{ github.event.repository.full_name }}"
+          DOCS_BASE_REPOSITORY: "${{ github.event.pull_request.base.repo.full_name || github.repository }}"
+          CI_RUNNER: "${{ matrix.runner }}"
+          CI_STUDIO: "${{ matrix.studio }}"
+          CI_STEP_OUTCOMES: "${{ toJSON(steps) }}"
+        run: python3 -B tools/ci_qualification.py finish
+      - name: Retain qualification receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-qualification-v1-architecture-${{ matrix.runner }}-${{ matrix.studio }}-attempt-${{ github.run_attempt }}
+          path: build/ci-qualification/qualification.json
+          if-no-files-found: error
+          retention-days: 14
 
   sanitizers:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: |
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+        id: checkout
+      - name: Classify and validate committed documentation
+        id: docs-policy
+        env:
+          CI_WORKFLOW_PATH: ".github/workflows/build.yml"
+          DOCS_BASE: "${{ github.event.pull_request.base.sha || github.event.before }}"
+          DOCS_HEAD: "${{ github.event.pull_request.head.sha || github.event.after }}"
+          DOCS_TARGET_BRANCH: "${{ github.event.pull_request.base.ref || github.ref_name }}"
+          DOCS_EVENT_REPOSITORY: "${{ github.event.repository.full_name }}"
+          DOCS_BASE_REPOSITORY: "${{ github.event.pull_request.base.repo.full_name || github.repository }}"
+          CI_RUNNER: "ubuntu-24.04"
+          CI_STUDIO: "OFF"
+        run: python3 -B tools/ci_qualification.py start
+      - id: dependencies
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        run: |
           sudo apt-get update
           sudo apt-get install --assume-yes ccache cmake ninja-build g++ libsqlite3-dev protobuf-compiler libprotobuf-dev nlohmann-json3-dev python3-protobuf libopencv-dev libopencv-contrib-dev
           dpkg-query -W libopencv-dev libopencv-contrib-dev | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prepare compiler cache
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         id: cache-config
         run: python3 tools/ci_ccache.py prepare --studio OFF --sanitizer ON
       - name: Restore compiler cache
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         id: cache-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -220,45 +315,64 @@ jobs:
           key: ${{ steps.cache-config.outputs.key }}
           restore-keys: ${{ steps.cache-config.outputs.prefix }}
       - name: Reset compiler cache counters
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: cache-reset
         run: python3 tools/ci_ccache.py reset
       - run: cmake --preset sanitizers -DPython3_EXECUTABLE=/usr/bin/python3 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: configure
       - name: Build
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         id: build
         run: python3 tools/ci_ccache.py build cmake --build --preset sanitizers --parallel 4
       - run: ctest --test-dir build/sanitizers --output-on-failure
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: test
         env:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: halt_on_error=1
       - name: Headless LeakSanitizer detector effectiveness
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: detector
         run: python3 -B tests/qualification/headless-lsan/test_verifier.py build/sanitizers/bin/mantis-headless-lsan-canary /usr/bin/c++ build/sanitizers/headless-lsan-evidence
         env:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: halt_on_error=1
       - uses: actions/setup-python@v5
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-python
         with:
           python-version: "3.12"
       - name: Prepare installed local-daemon SDK tooling
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-tools
         run: |
           python -m venv build/live75-tools
           build/live75-tools/bin/python -m pip install --only-binary=:all: pip==25.1.1 build==1.2.2.post1 setuptools==75.8.2 wheel==0.45.1 protoc-wheel-0==21.11 protobuf==3.20.0 PyYAML==6.0.3
       - name: Check installed daemon fixture and workflow controls
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-controls
         run: |
           build/live75-tools/bin/python -B tests/sdk/live_daemon_test.py
           build/live75-tools/bin/python -B tests/ci/live_daemon_workflow_test.py
       - name: Qualify installed SDK against real local mantisd
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: sdk-qualification
         run: build/live75-tools/bin/python -B tests/sdk/live_daemon.py --runtime build/sanitizers --work-dir build/live75-consumers
         env:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: halt_on_error=1
       - name: Retain installed daemon results
-        if: always()
+        id: sdk-results
+        if: ${{ (always()) && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/upload-artifact@v4
         with:
           name: live-sdk-sanitizers
           path: build/live75-consumers/results.json
           if-no-files-found: error
       - name: Upload project capability diagnostics
-        if: ${{ always() }}
+        id: capability-diagnostics
+        if: ${{ (always()) && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/upload-artifact@v4
         with:
           name: project-capabilities-sanitizers
@@ -269,11 +383,12 @@ jobs:
             build/sanitizers/ui-m2a/capabilities*/*-failure.log
             build/sanitizers/ui-m2a/capabilities*/negative-result.log
       - name: Bound trusted compiler cache snapshot
-        if: ${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}
+        id: cache-trim
+        if: ${{ (success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         run: python3 tools/ci_ccache.py trim
       - name: Save trusted compiler cache snapshot
         id: cache-save
-        if: ${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ (success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.cache-config.outputs.directory }}
@@ -282,14 +397,15 @@ jobs:
       # or suppress any validation, including when a prior step has failed.
       - name: Record static classifier observation
         id: ci-shadow-observation
-        if: ${{ always() }}
+        if: ${{ (always()) && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         env:
           SHADOW_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           SHADOW_HEAD: ${{ github.event.pull_request.head.sha }}
           SHADOW_PROFILE: ubuntu-24.04-san
         run: python3 -B tools/ci_shadow_observation.py
       - name: Retain screened classifier observation
-        if: ${{ always() && steps.ci-shadow-observation.outcome == 'success' }}
+        id: shadow-upload
+        if: ${{ (always() && steps.ci-shadow-observation.outcome == 'success') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         uses: actions/upload-artifact@v4
         with:
           name: ci110-observation-sanitizers
@@ -297,10 +413,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compiler cache summary
-        if: ${{ always() && steps.cache-config.outcome == 'success' }}
+        id: cache-summary
+        if: ${{ (always() && steps.cache-config.outcome == 'success') && steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
         env:
           CACHE_RESTORE: ${{ steps.cache-restore.outcome }}
           CACHE_EXACT_HIT: ${{ steps.cache-restore.outputs.cache-hit }}
           CACHE_SAVE: ${{ steps.cache-save.outcome }}
           BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
         run: python3 tools/ci_ccache.py summary
+      - name: Verify actual qualification result
+        id: qualification-result
+        if: ${{ always() }}
+        env:
+          CI_WORKFLOW_PATH: ".github/workflows/build.yml"
+          DOCS_BASE: "${{ github.event.pull_request.base.sha || github.event.before }}"
+          DOCS_HEAD: "${{ github.event.pull_request.head.sha || github.event.after }}"
+          DOCS_TARGET_BRANCH: "${{ github.event.pull_request.base.ref || github.ref_name }}"
+          DOCS_EVENT_REPOSITORY: "${{ github.event.repository.full_name }}"
+          DOCS_BASE_REPOSITORY: "${{ github.event.pull_request.base.repo.full_name || github.repository }}"
+          CI_RUNNER: "ubuntu-24.04"
+          CI_STUDIO: "OFF"
+          CI_STEP_OUTCOMES: "${{ toJSON(steps) }}"
+        run: python3 -B tools/ci_qualification.py finish
+      - name: Retain qualification receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-qualification-v1-architecture-sanitizers-attempt-${{ github.run_attempt }}
+          path: build/ci-qualification/qualification.json
+          if-no-files-found: error
+          retention-days: 14

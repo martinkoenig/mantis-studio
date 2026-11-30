@@ -6,6 +6,7 @@ All commits/refs/config mutations belong to disposable repos; no network is used
 """
 import json
 import os
+import re
 import signal
 from pathlib import Path
 import subprocess
@@ -701,6 +702,7 @@ class ConfiguredInventory(unittest.TestCase):
     def setUp(self):
         self.inv = self.copy(self.original)
         self.changed = []
+        self.addCleanup(self.path.write_bytes, self.path.read_bytes())
         self.addCleanup(self.restore)
 
     def restore(self):
@@ -1299,6 +1301,339 @@ class ConfiguredInventory(unittest.TestCase):
             receipt_path.write_bytes(self.fixture.encode(receipt))
         return result
 
+    def feedback_case(self, architecture='x86_64'):
+        # Portable parser/replay control ONLY, not a native/hosted x86_64 capture.
+        # Derive just the two processor fields from the current owned closure;
+        # retain graph/cache mutations, roots and every independent input pin.
+        # repin/restore and unittest cleanup restore exact native bytes even on
+        # assertion failure. The sealed producer and prepared receipt stay fixed.
+        if architecture is not None:
+            system, = [p for root, p in self.original_bytes
+                       if root == 'build' and p.endswith('/CMakeSystem.cmake')]
+            raw = (Path(self.inv['roots']['build']) / system).read_bytes()
+            controlled, count = re.subn(
+                rb'(set\(CMAKE_(?:HOST_)?SYSTEM_PROCESSOR ")[A-Za-z0-9_]+("\))',
+                lambda match: match[1] + architecture.encode('ascii') + match[2], raw)
+            self.assertEqual(count, 2, 'controlled system template requires both processor fields')
+            self.repin('build', system, controlled)
+        corpus, observation = self.corpus_case()
+        root = self.root
+        p = shadow.policy
+        def pin(name, value):
+            raw = value if isinstance(value, bytes) else p.canonical(value)
+            (root / name).write_bytes(raw)
+            return {'path': name, 'sha256': p.digest(raw)}
+        # Independent fixture registration oracle, not planner-selected IDs.
+        names = ['app-contract', 'peer-contract', 'python-calibration',
+                 'python-generator-contract', 'fixture-setup', 'alg03-numeric', 'alg03-enclosure']
+        console = '\n'.join(f'{i}/7 Test #{i}: {name} .... Passed 1.00 sec'
+                            for i, name in enumerate(names, 1))
+        console += '\n100% tests passed, 0 tests failed out of 7\nTotal Test time (real) = 8.00 sec\n'
+        binding = {'context': corpus['cases'][0]['context'], 'profile': 'x86_64-off', 'phase': 'full-ctest'}
+        outcomes = pin('feedback-console.log', console.encode())
+        receipt = {'schema': 'ci110-full-outcome-receipt-v1', **binding,
+                   'outcomes_sha256': outcomes['sha256'], 'line_range': [1, len(console.splitlines())],
+                   'hosted': None}
+        expectation = {'schema': 'ci110-feedback-expectation-v1', **binding,
+                       'kind': 'controlled-fixture', 'necessary_test_ids': ['app-contract'],
+                       'basis': pin('feedback-basis.txt', (
+                           'Independent fixture: app links middle/core; peer does not.\n'
+                           + ('Unmodified native processor metadata.\n' if architecture is None else
+                              'Metadata-only controlled processor: ' + architecture +
+                              '; not native architecture execution or hosted capture.\n')).encode())}
+        case = {'id': 'header-app', **binding, 'plan': pin('feedback-plan.json', corpus),
+                'plan_case_id': 'header-app', 'unavailable_plan': None, 'outcomes': outcomes,
+                'receipt': pin('feedback-receipt.json', receipt),
+                'expectation': pin('feedback-expectation.json', expectation)}
+        return {'schema': 'ci110-feedback-evidence-v1', 'cases': [case]}, pin
+
+    def feedback(self, evidence, *, cli=True):
+        raw = self.fixture.encode(evidence)
+        path = self.root / 'feedback.json'
+        path.write_bytes(raw)
+        if not cli:
+            import ci_shadow_feedback as feedback
+            return feedback.compare(path, self.fixture.digest(raw))
+        command = [sys.executable, '-B', str(TOOLS / 'ci_shadow_feedback.py'),
+                   '--evidence', str(path), '--evidence-sha256', self.fixture.digest(raw)]
+        run = subprocess.run(command, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr.decode())
+        self.assertEqual(run.stderr, b'')
+        self.assertNotIn(str(self.root).encode(), run.stdout)
+        return json.loads(run.stdout)
+
+    def compared_feedback(self, evidence, **kwargs):
+        result = self.feedback(evidence, **kwargs)
+        self.assertEqual(result['status'], 'compared', result)
+        self.assertEqual(len(result['cases']), len(evidence['cases']), result)
+        return result
+
+    def test_feedback_native_and_controlled_architecture_guards_restore(self):
+        system, = [p for root, p in self.original_bytes
+                   if root == 'build' and p.endswith('/CMakeSystem.cmake')]
+        native = self.original_bytes['build', system]
+        # A genuine unsupported native producer must fail through production.
+        evidence, _ = self.feedback_case(architecture=None)
+        native_result = self.feedback(evidence)
+        if b'CMAKE_SYSTEM_PROCESSOR "x86_64"' in native:
+            self.assertEqual(native_result['status'], 'compared', native_result)
+            unsupported_arch = 'aarch64'
+        else:
+            self.assertEqual(native_result['status'], 'rejected', native_result)
+            self.assertEqual(native_result['errors'], ['python-calibration-context-unsupported'])
+            self.assertEqual(native_result['cases'], [])
+            unsupported_arch = 'aarch64'  # controlled format, never native execution
+        evidence, _ = self.feedback_case(architecture=unsupported_arch)
+        rejected = self.feedback(evidence)
+        self.assertEqual(rejected['status'], 'rejected', rejected)
+        self.assertEqual(rejected['errors'], ['python-calibration-context-unsupported'])
+        self.assertEqual(rejected['cases'], [])
+        # Explicit assertion-failure unwind uses the same cleanup as every test.
+        try:
+            raise AssertionError('controlled unwind')
+        except AssertionError:
+            self.restore()
+            self.inv = self.copy(self.original)
+            self.changed = []
+        self.assertEqual((Path(self.inv['roots']['build']) / system).read_bytes(), native)
+        self.path.write_bytes(self.fixture.encode(self.sealed_original))
+        self.assertEqual(self.fixture.load_prepared(self.root, self.prepared_sha256)[0][0],
+                         self.sealed_original)
+        evidence, _ = self.feedback_case()
+        self.compared_feedback(evidence)
+
+    def test_feedback_real_cli_full_outcomes_and_distinct_costs(self):
+        evidence, _ = self.feedback_case()
+        result = self.compared_feedback(evidence)
+        self.assertEqual(result['status'], 'compared', result)
+        case = result['cases'][0]
+        self.assertEqual(case['diagnostic']['hits'], ['app-contract'])
+        self.assertEqual(case['diagnostic']['misses'], [])
+        self.assertEqual(case['diagnostic']['denominator'], 1)
+        self.assertTrue(case['full_execution_complete'])
+        self.assertEqual(case['outcomes']['executed'], 7)
+        self.assertEqual(case['cost']['recorded_elapsed_seconds'], 8)
+        self.assertEqual(case['cost']['recorded_service_sum_seconds'], 7)
+        self.assertEqual(case['cost']['recorded_labelled_service_sum_seconds'], 1)
+        self.assertEqual(case['cost']['counterfactual_plan_service_seconds'], 1)
+        self.assertEqual(case['cost']['queue_wait_seconds'], 'UNKNOWN')
+        self.assertEqual(case['cost']['measured_selective_wall_seconds'], 'UNKNOWN')
+        self.full(result)
+
+    def test_feedback_original_outcome_failures_absence_and_phase_guards(self):
+        evidence, pin = self.feedback_case()
+        case = evidence['cases'][0]
+        original = (self.root / 'feedback-console.log').read_bytes()
+        receipt = json.loads((self.root / 'feedback-receipt.json').read_bytes())
+        good = self.feedback(evidence)
+        for field, value in [('profile', 'aarch64-off'), ('phase', 'ui-repeat-1')]:
+            bad = self.copy(evidence)
+            bad['cases'][0][field] = value
+            self.assertEqual(self.feedback(bad)['status'], 'rejected', field)
+        # A coordinated relabel cannot turn the original x86_64 OFF producer
+        # into a different native/configuration profile.
+        forged = self.copy(evidence)
+        forged['cases'][0]['profile'] = 'aarch64-off'
+        forged_receipt = {**receipt, 'profile': 'aarch64-off'}
+        forged_expectation = json.loads((self.root / 'feedback-expectation.json').read_bytes())
+        forged_expectation['profile'] = 'aarch64-off'
+        forged['cases'][0]['receipt'] = pin('forged-receipt.json', forged_receipt)
+        forged['cases'][0]['expectation'] = pin('forged-expectation.json', forged_expectation)
+        self.assertEqual(self.feedback(forged, cli=False)['status'], 'rejected', 'relabelled configured platform')
+        for field, value in [('tested_commit', 'a' * 40), ('configuration', 'Release'),
+                             ('test_inventory_sha256', 'b' * 64)]:
+            bad = self.copy(evidence)
+            bad['cases'][0]['context'][field] = value
+            self.assertEqual(self.feedback(bad, cli=field == 'tested_commit')['status'], 'rejected', field)
+        # Raw byte changes cannot be repaired by changing only the outer manifest.
+        for changed in (original.replace(b'Passed', b'***Failed', 1),
+                        original.replace(b'1.00', b'2.00', 1)):
+            (self.root / 'feedback-console.log').write_bytes(changed)
+            self.assertEqual(self.feedback(evidence)['status'], 'rejected')
+        (self.root / 'feedback-console.log').write_bytes(original)
+        self.assertEqual(self.feedback(evidence), good, 'exact bytes must restore the result')
+        for changed in (original.replace(b'1.00', b'-1.00', 1),
+                        original.replace(b'1.00', b'nan', 1),
+                        original.replace(b'1.00', b'inf', 1),
+                        original.replace(b'1.00', b'1e9999', 1),
+                        original.split(b'\n', 1)[1],
+                        original.split(b'\n', 1)[0] + b'\n' + original):
+            bad = self.copy(evidence)
+            bad['cases'][0]['outcomes'] = pin('feedback-console.log', changed)
+            updated = {**receipt, 'outcomes_sha256': bad['cases'][0]['outcomes']['sha256'],
+                       'line_range': [1, len(changed.splitlines())]}
+            bad['cases'][0]['receipt'] = pin('feedback-receipt.json', updated)
+            self.assertEqual(self.feedback(bad, cli=False)['status'], 'rejected', changed[:90])
+        # Failed execution alone must not be upgraded to causal ground truth.
+        failed = original.replace(b'Passed', b'***Failed', 1).replace(b'100% tests passed, 0', b'86% tests passed, 1')
+        case['outcomes'] = pin('feedback-console.log', failed)
+        receipt.update(outcomes_sha256=case['outcomes']['sha256'])
+        case['receipt'] = pin('feedback-receipt.json', receipt)
+        expectation = json.loads((self.root / 'feedback-expectation.json').read_bytes())
+        expectation['kind'] = 'historical-unadjudicated'
+        case['expectation'] = pin('feedback-expectation.json', expectation)
+        result = self.compared_feedback(evidence)
+        self.assertEqual(result['cases'][0]['diagnostic']['state'], 'UNKNOWN')
+        self.assertEqual(result['cases'][0]['diagnostic']['recall'], 'UNKNOWN')
+        self.assertEqual(result['cases'][0]['diagnostic']['unlabelled_registered_count'], 7)
+        self.assertEqual(result['cases'][0]['outcomes']['failed'], ['app-contract'])
+        self.assertEqual(result['cases'][0]['necessary_outcomes']['failed'], ['app-contract'])
+        self.assertEqual(result['cases'][0]['cost']['counterfactual_first_failure_seconds'], 1)
+        self.assertEqual(result['cases'][0]['cost']['counterfactual_order'], 'recorded-order-restricted-to-diagnostic-plan')
+        # A valid shorter invocation is not a complete full inventory execution.
+        partial = b'1/1 Test #1: app-contract .... Passed 1.00 sec\n100% tests passed, 0 tests failed out of 1\nTotal Test time (real) = 1.00 sec\n'
+        case['outcomes'] = pin('feedback-console.log', partial)
+        receipt.update(outcomes_sha256=case['outcomes']['sha256'], line_range=[1, 3])
+        case['receipt'] = pin('feedback-receipt.json', receipt)
+        result = self.compared_feedback(evidence)
+        self.assertFalse(result['cases'][0]['full_execution_complete'])
+        self.assertEqual(len(result['cases'][0]['outcomes']['absent']), 6)
+
+    def test_feedback_unavailable_history_is_not_a_diagnostic_miss(self):
+        evidence, pin = self.feedback_case()
+        case = evidence['cases'][0]
+        case['plan'] = None
+        case['plan_case_id'] = None
+        case['context']['configured_manifest_sha256'] = None
+        case['context']['test_inventory_sha256'] = None
+        case['unavailable_plan'] = pin('missing-original.txt', b'Original configured metadata was not retained.\n')
+        receipt = json.loads((self.root / 'feedback-receipt.json').read_bytes())
+        expectation = json.loads((self.root / 'feedback-expectation.json').read_bytes())
+        receipt['context'] = expectation['context'] = case['context']
+        case['receipt'] = pin('feedback-receipt.json', receipt)
+        case['expectation'] = pin('feedback-expectation.json', expectation)
+        result = self.compared_feedback(evidence)
+        self.assertEqual(result['status'], 'compared', result)
+        row = result['cases'][0]
+        self.assertFalse(row['comparison_complete'])
+        self.assertFalse(row['full_execution_complete'])
+        self.assertEqual(row['diagnostic']['state'], 'UNKNOWN')
+        self.assertIsNone(row['outcomes']['registered'])
+        self.assertEqual(row['outcomes']['executed'], 7)
+        self.assertEqual(row['necessary_outcomes']['passed'], ['app-contract'])
+        self.assertEqual(row['cost']['counterfactual_plan_service_seconds'], 'UNKNOWN')
+        self.assertIn('original-configured-plan-unavailable', row['reasons'])
+        # Provider identity is bound independently from the outcome's own claim.
+        source = case['context']['tested_commit']
+        run = {'id': 12, 'run_attempt': 1, 'event': 'push', 'head_sha': source, 'head_branch': 'develop',
+               'path': '.github/workflows/build.yml', 'repository': {'full_name': 'martinkoenig/mantis-studio'}}
+        job = {'id': 34, 'run_id': 12, 'run_attempt': 1, 'head_sha': source,
+               'name': 'linux (ubuntu-24.04, OFF)', 'steps': [{'number': 9, 'name': 'Test',
+               'status': 'completed', 'started_at': '2026-11-01T00:00:00Z', 'completed_at': '2026-11-01T00:01:00Z'}]}
+        raw = (self.root / 'feedback-console.log').read_bytes()
+        prefix = (b'2026-11-01T00:00:00Z Complete job name: linux (ubuntu-24.04, OFF)\n'
+                  b'2026-11-01T00:00:00Z [command]/usr/bin/git log -1 --format=%H\n'
+                  + b'2026-11-01T00:00:00Z ' + source.encode() + b'\n'
+                  + b'2026-11-01T00:00:00Z ##[group]Run cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMANTIS_BUILD_STUDIO=OFF -DPython3_EXECUTABLE=/usr/bin/python3 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache\n')
+        raw = prefix + b'\n'.join(b'2026-11-01T00:00:00Z ' + line for line in raw.splitlines()) + b'\n'
+        case['outcomes'] = pin('feedback-console.log', raw)
+        receipt['outcomes_sha256'] = case['outcomes']['sha256']
+        receipt['line_range'] = [5, len(raw.splitlines())]
+        hosted = {'repository': 'martinkoenig/mantis-studio', 'workflow_revision': source,
+                  'run_id': 12, 'run_attempt': 1, 'job_id': 34, 'step_number': 9,
+                  'run': pin('provider-run.json', run), 'jobs': pin('provider-jobs.json', {'jobs': [job]})}
+        receipt['hosted'] = hosted
+        case['receipt'] = pin('feedback-receipt.json', receipt)
+        good = self.feedback(evidence)
+        self.assertEqual(good['status'], 'compared', good)
+        for field, value in [('ref', 'refs/heads/main'), ('configuration', 'Release'), ('generator', 'Unix Makefiles')]:
+            bad = self.copy(evidence)
+            bad['cases'][0]['context'][field] = value
+            bad_receipt = self.copy(receipt)
+            bad_receipt['context'] = bad['cases'][0]['context']
+            bad_expectation = self.copy(expectation)
+            bad_expectation['context'] = bad['cases'][0]['context']
+            bad['cases'][0]['receipt'] = pin('coordinated-receipt.json', bad_receipt)
+            bad['cases'][0]['expectation'] = pin('coordinated-expectation.json', bad_expectation)
+            self.assertEqual(self.feedback(bad, cli=False)['status'], 'rejected', field)
+        for corrupted in (raw.replace(source.encode(), b'b' * 40, 1),
+                          raw.replace(b'CMAKE_BUILD_TYPE=Debug', b'CMAKE_BUILD_TYPE=Release', 1),
+                          raw.replace(b'Complete job name: linux (ubuntu-24.04, OFF)',
+                                      b'Complete job name: linux (ubuntu-24.04, ON)', 1)):
+            bad = self.copy(evidence)
+            bad_receipt = self.copy(receipt)
+            bad['cases'][0]['outcomes'] = pin('wrong-source-job.log', corrupted)
+            bad_receipt['outcomes_sha256'] = bad['cases'][0]['outcomes']['sha256']
+            bad['cases'][0]['receipt'] = pin('wrong-source-receipt.json', bad_receipt)
+            self.assertEqual(self.feedback(bad, cli=False)['status'], 'rejected', 'wrong raw source/job')
+        for field, value in [('run_attempt', 2), ('workflow_revision', 'b' * 40),
+                             ('job_id', 35), ('run_id', 13)]:
+            bad_receipt = self.copy(receipt)
+            bad_receipt['hosted'][field] = value
+            case['receipt'] = pin('feedback-receipt.json', bad_receipt)
+            self.assertEqual(self.feedback(evidence, cli=field == 'run_attempt')['status'], 'rejected', field)
+        case['receipt'] = pin('feedback-receipt.json', receipt)
+        self.assertEqual(self.feedback(evidence), good)
+
+    def test_feedback_metric_unknowns_repeats_read_only_and_inert_data(self):
+        import ci_shadow_feedback as feedback
+        evidence, pin = self.feedback_case()
+        original = self.copy(evidence)
+        expectation = json.loads((self.root / 'feedback-expectation.json').read_bytes())
+        for necessary in ([], None):
+            expectation['necessary_test_ids'] = necessary
+            evidence['cases'][0]['expectation'] = pin('feedback-expectation.json', expectation)
+            result = self.compared_feedback(evidence, cli=False)['cases'][0]
+            self.assertEqual(result['diagnostic']['recall'], 'UNKNOWN')
+            self.assertEqual(result['diagnostic']['precision'], 'UNKNOWN')
+            self.assertIsNone(result['diagnostic']['denominator'])
+        expectation['necessary_test_ids'] = ['app-contract']
+        evidence['cases'][0]['expectation'] = pin('feedback-expectation.json', expectation)
+        # Fixed data that resembles an executable stays data; owned CLI only.
+        expectation['basis'] = pin('feedback-command.txt', b'touch NEVER_EXECUTE_FEEDBACK; https://invalid.example/\n')
+        evidence['cases'][0]['expectation'] = pin('feedback-expectation.json', expectation)
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.glob('feedback-*') if p.is_file()}
+        self.feedback(evidence)
+        self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before})
+        self.assertFalse((self.root / 'NEVER_EXECUTE_FEEDBACK').exists())
+        raw = (self.root / 'feedback-console.log').read_bytes()
+        for changed in (b'Test #1: app-contract .... Passed 1.00 sec\n' + raw,
+                        raw.replace(b'100% tests passed', b'0% tests passed', 1)):
+            evidence['cases'][0]['outcomes'] = pin('feedback-console.log', changed)
+            receipt = json.loads((self.root / 'feedback-receipt.json').read_bytes())
+            receipt.update(outcomes_sha256=evidence['cases'][0]['outcomes']['sha256'],
+                           line_range=[1, len(changed.splitlines())])
+            evidence['cases'][0]['receipt'] = pin('feedback-receipt.json', receipt)
+            result = self.feedback(evidence, cli=False)
+            self.assertEqual(result['status'], 'rejected')
+            self.assertEqual(result['errors'], ['feedback-unsupported-or-repeated-ui-results' if changed.startswith(b'Test')
+                                                 else 'feedback-summary-mismatch'])
+        # Wrong tested merge cannot borrow a valid source-bound push plan.
+        evidence = self.copy(original)
+        evidence['cases'][0]['context']['event'] = 'pull_request'
+        evidence['cases'][0]['context']['ref'] = 'refs/pull/7/merge'
+        evidence['cases'][0]['context']['identities']['merge'] = self.copy(evidence['cases'][0]['context']['identities']['head'])
+        self.assertEqual(self.feedback(evidence)['status'], 'rejected')
+
+    def test_feedback_sanitizer_profile_and_recorded_skipped_crash_costs(self):
+        evidence, pin = self.feedback_case()
+        original = (self.root / 'feedback-console.log').read_bytes()
+        receipt = json.loads((self.root / 'feedback-receipt.json').read_bytes())
+        # A skipped command can consume time: do not make that work disappear.
+        for replacement, failed in ((b'***Skipped', False), (b'***Exception: SegFault', True)):
+            raw = original.replace(b'Passed', replacement, 1)
+            if failed:
+                raw = raw.replace(b'100% tests passed, 0', b'86% tests passed, 1')
+            evidence['cases'][0]['outcomes'] = pin('feedback-console.log', raw)
+            receipt['outcomes_sha256'] = evidence['cases'][0]['outcomes']['sha256']
+            evidence['cases'][0]['receipt'] = pin('feedback-receipt.json', receipt)
+            result = self.compared_feedback(evidence)
+            self.assertEqual(result['status'], 'compared', result)
+            row = result['cases'][0]
+            self.assertEqual(row['cost']['recorded_service_sum_seconds'], 7)
+            self.assertEqual(row['outcomes']['failed' if failed else 'skipped'], ['app-contract'])
+            if not failed:
+                self.assertFalse(row['full_execution_complete'])
+                self.assertEqual(row['cost']['counterfactual_plan_service_seconds'], 'UNKNOWN')
+        path, cache = self.document('cache')
+        cache['entries'] = [r for r in cache['entries'] if r['name'] != 'MANTIS_SANITIZE']
+        cache['entries'].append({'name': 'MANTIS_SANITIZE', 'type': 'BOOL', 'value': 'ON'})
+        self.repin('build', path, cache)
+        evidence, _ = self.feedback_case()
+        result = self.feedback(evidence)
+        self.assertEqual(result['status'], 'rejected', 'sanitizer evidence relabelled ordinary OFF')
+        self.assertEqual(result['errors'], ['feedback-sanitizer-profile-mismatch'])
+
     def one_file_comparison(self, path, evidence):
         """Real one-file diff, leaving the shared configured checkout at HEAD."""
         source = Path(self.inv['roots']['source'])
@@ -1739,6 +2074,19 @@ class ConfiguredInventory(unittest.TestCase):
         saved = json.loads((self.root / 'shadow.json').read_bytes())
         self.assertEqual(saved['decision']['impacted_test_ids'],
                          ['storage-contract', 'ui-contract'], 'static success must not hide configured MISS')
+        feedback_evidence, _ = self.feedback_case()
+        feedback_miss = self.compared_feedback(feedback_evidence)
+        self.assertEqual(feedback_miss['cases'][0]['diagnostic']['misses'], ['app-contract'],
+                         'actual full outcomes concealed the independently necessary dropped consumer')
+        self.assertEqual(feedback_miss['cases'][0]['diagnostic']['state'], 'MISS')
+        self.assertEqual(feedback_miss['cases'][0]['diagnostic']['recall'], 0)
+        self.assertEqual(feedback_miss['cases'][0]['necessary_outcomes']['passed'], ['app-contract'])
+        self.full(feedback_miss)
+        self.restore(); self.changed = []; self.inv = self.copy(self.original)
+        feedback_evidence, _ = self.feedback_case()
+        self.assertEqual(self.compared_feedback(feedback_evidence)['cases'][0]['diagnostic']['state'], 'HIT')
+        # Leave the portable feedback metadata scope before comparing the native
+        # corpus identity; on ARM64 its original processor bytes are different.
         self.restore(); self.changed = []; self.inv = self.copy(self.original)
         restored, _ = self.corpus_case(static_raw=static)
         self.assertEqual(restored, corpus, 'exact input restoration changed evidence identities')

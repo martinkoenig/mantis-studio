@@ -1,0 +1,601 @@
+{
+  "build.yml": {
+    "name": "architecture",
+    "on": {
+      "push": {
+        "branches": [
+          "develop",
+          "main",
+          "integration/**"
+        ]
+      },
+      "pull_request": "",
+      "workflow_dispatch": ""
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "concurrency": {
+      "group": "${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.sha || github.ref) }}",
+      "cancel-in-progress": "true"
+    },
+    "jobs": {
+      "linux": {
+        "strategy": {
+          "fail-fast": "false",
+          "matrix": {
+            "runner": [
+              "ubuntu-24.04",
+              "ubuntu-24.04-arm"
+            ],
+            "studio": [
+              "ON",
+              "OFF"
+            ]
+          }
+        },
+        "runs-on": "${{ matrix.runner }}",
+        "steps": [
+          {
+            "uses": "actions/checkout@v4"
+          },
+          {
+            "name": "Dependencies",
+            "env": {
+              "MANTIS_CI_RUNNER": "${{ matrix.runner }}",
+              "MANTIS_CI_STUDIO": "${{ matrix.studio }}"
+            },
+            "run": "case \"${MANTIS_CI_RUNNER-}\" in\n  ubuntu-24.04|ubuntu-24.04-arm) ;;\n  *) printf '%s\\n' 'Unsupported dependency runner' >&2; exit 64 ;;\nesac\ncase \"${MANTIS_CI_STUDIO-}\" in\n  ON) studio_qt_packages=(qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-workerscript) ;;\n  OFF) studio_qt_packages=() ;;\n  *) printf '%s\\n' 'Unsupported Studio mode' >&2; exit 64 ;;\nesac\nsudo apt-get update\nsudo apt-get install --assume-yes ccache python3-yaml cmake ninja-build g++ libsqlite3-dev protobuf-compiler libprotobuf-dev nlohmann-json3-dev python3-protobuf libopencv-dev libopencv-contrib-dev \"${studio_qt_packages[@]}\" gdb\ndpkg-query -W libopencv-dev libopencv-contrib-dev | tee -a \"$GITHUB_STEP_SUMMARY\"\n"
+          },
+          {
+            "name": "Prepare compiler cache",
+            "id": "cache-config",
+            "run": "python3 tools/ci_ccache.py prepare --studio ${{ matrix.studio }} --sanitizer OFF"
+          },
+          {
+            "name": "Restore compiler cache",
+            "id": "cache-restore",
+            "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            "with": {
+              "path": "${{ steps.cache-config.outputs.directory }}",
+              "key": "${{ steps.cache-config.outputs.key }}",
+              "restore-keys": "${{ steps.cache-config.outputs.prefix }}"
+            }
+          },
+          {
+            "name": "Reset compiler cache counters",
+            "run": "python3 tools/ci_ccache.py reset"
+          },
+          {
+            "name": "Check cache and workflow policy",
+            "if": "${{ runner.arch == 'X64' && matrix.studio == 'OFF' }}",
+            "run": "python3 -B tests/ci/compiler_cache_test.py"
+          },
+          {
+            "name": "Configure",
+            "run": "cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMANTIS_BUILD_STUDIO=${{ matrix.studio }} -DPython3_EXECUTABLE=/usr/bin/python3 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          },
+          {
+            "name": "Build",
+            "id": "build",
+            "run": "python3 tools/ci_ccache.py build cmake --build build/ci --parallel 4"
+          },
+          {
+            "name": "Test",
+            "run": "ctest --test-dir build/ci --output-on-failure"
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "name": "Prepare installed local-daemon SDK tooling",
+            "run": "python -m venv build/live75-tools\nbuild/live75-tools/bin/python -m pip install --only-binary=:all: pip==25.1.1 build==1.2.2.post1 setuptools==75.8.2 wheel==0.45.1 protoc-wheel-0==21.11 protobuf==3.20.0 PyYAML==6.0.3\n"
+          },
+          {
+            "name": "Check installed daemon fixture and workflow controls",
+            "run": "build/live75-tools/bin/python -B tests/sdk/live_daemon_test.py\nbuild/live75-tools/bin/python -B tests/ci/live_daemon_workflow_test.py\n"
+          },
+          {
+            "name": "Qualify installed SDK against real local mantisd",
+            "run": "build/live75-tools/bin/python -B tests/sdk/live_daemon.py --runtime build/ci --work-dir build/live75-consumers"
+          },
+          {
+            "name": "Retain installed daemon results",
+            "if": "always()",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "live-sdk-${{ matrix.runner }}-${{ matrix.studio }}",
+              "path": "build/live75-consumers/results.json",
+              "if-no-files-found": "error"
+            }
+          },
+          {
+            "name": "Record exact review revision",
+            "if": "${{ matrix.studio == 'ON' }}",
+            "run": "python3 - <<'PY'\nimport json, os\nfrom pathlib import Path\nout = Path('build/ci/ui-m2a')\nout.mkdir(parents=True, exist_ok=True)\nout.joinpath('revision.json').write_text(json.dumps({\n    'sha': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'],\n    'run_url': f\"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}\",\n    'runner': '${{ matrix.runner }}', 'studio': '${{ matrix.studio }}'\n}, indent=2) + '\\n')\nreceipt = Path('build/ci/ui-m2a/revision.json').read_text()\ndevices = Path('build/ci/ui-m2b')\ndevices.mkdir(parents=True, exist_ok=True)\ndevices.joinpath('revision.json').write_text(receipt)\nretry = Path('build/ci/ui-m3a')\nretry.mkdir(parents=True, exist_ok=True)\nretry.joinpath('revision.json').write_text(receipt)\nscan = Path('build/ci/ui-m3b')\nscan.mkdir(parents=True, exist_ok=True)\nscan.joinpath('revision.json').write_text(receipt)\ncapture = Path('build/ci/ui-m3c')\ncapture.mkdir(parents=True, exist_ok=True)\ncapture.joinpath('revision.json').write_text(receipt)\nPY\n"
+          },
+          {
+            "name": "Repeat Home, Projects, Devices and Scan transition regressions",
+            "if": "${{ matrix.studio == 'ON' }}",
+            "run": "cp build/ci/Testing/Temporary/LastTest.log build/ci/ui-m1/full-ctest.log\nctest --test-dir build/ci -R '^(studio-home-qml|studio-projects-qml|studio-projects-resize|studio-projects-scroll|studio-devices-qml|studio-devices-stress|studio-scan-qml|studio-scan-stress|studio-scan-surfaces|studio-ui-m0-qml)$' --repeat until-fail:3 --output-on-failure\n"
+          },
+          {
+            "name": "Diagnose a failed UI route test",
+            "if": "${{ failure() && matrix.studio == 'ON' }}",
+            "env": {
+              "QT_QPA_PLATFORM": "offscreen",
+              "QT_QUICK_BACKEND": "software"
+            },
+            "run": "# A failed Core test is not evidence of a UI route crash.\nif ! grep -Eq '^[0-9]+:studio-ui-m0-qml$' build/ci/Testing/Temporary/LastTestsFailed.log; then\n  echo \"No studio-ui-m0-qml failure; route crash diagnostics do not apply.\"\n  exit 0\nfi\nmkdir -p build/ci/ui-m2a/diagnostic\nfor attempt in $(seq 1 10); do\n  gdb -batch -ex run -ex 'thread apply all bt full' -ex 'print (char *)qt_v4StackTraceForEngine(routeDebugEngine)' --args build/ci/bin/mantis-studio-ui-m0-tests build/ci/ui-m2a/diagnostic > \"build/ci/ui-m2a/diagnostic/route-$attempt.log\" 2>&1\n  if grep -Eq 'received signal|Program terminated with signal' \"build/ci/ui-m2a/diagnostic/route-$attempt.log\"; then\n    cat \"build/ci/ui-m2a/diagnostic/route-$attempt.log\"\n    break\n  fi\ndone\n"
+          },
+          {
+            "name": "Upload project capability diagnostics",
+            "if": "${{ always() }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "project-capabilities-${{ matrix.runner }}-${{ matrix.studio }}",
+              "retention-days": "14",
+              "path": "build/ci/ui-m2a/capabilities*/capabilities.log\nbuild/ci/ui-m2a/capabilities*/client-result.json\nbuild/ci/ui-m2a/capabilities*/*-failure.log\nbuild/ci/ui-m2a/capabilities*/negative-result.log\n"
+            }
+          },
+          {
+            "name": "Upload UI review evidence",
+            "if": "${{ always() && matrix.studio == 'ON' }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "ui-m0-${{ matrix.runner }}",
+              "retention-days": "30",
+              "path": "build/ci/ui-m0/\nbuild/ci/ui-m1/\nbuild/ci/ui-m2a/\nbuild/ci/ui-m2b/\nbuild/ci/ui-m3a/\nbuild/ci/ui-m3b/\nbuild/ci/ui-m3c/\nbuild/ci/Testing/Temporary/LastTest.log\ndocs/ui/evidence/\n"
+            }
+          },
+          {
+            "name": "Bound trusted compiler cache snapshot",
+            "if": "${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}",
+            "run": "python3 tools/ci_ccache.py trim"
+          },
+          {
+            "name": "Save trusted compiler cache snapshot",
+            "id": "cache-save",
+            "if": "${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}",
+            "uses": "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            "with": {
+              "path": "${{ steps.cache-config.outputs.directory }}",
+              "key": "${{ steps.cache-config.outputs.key }}"
+            }
+          },
+          {
+            "name": "Record static classifier observation",
+            "id": "ci-shadow-observation",
+            "if": "${{ always() }}",
+            "env": {
+              "SHADOW_BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
+              "SHADOW_HEAD": "${{ github.event.pull_request.head.sha }}",
+              "SHADOW_PROFILE": "${{ matrix.runner }}-${{ matrix.studio }}"
+            },
+            "run": "python3 -B tools/ci_shadow_observation.py"
+          },
+          {
+            "name": "Retain screened classifier observation",
+            "if": "${{ always() && steps.ci-shadow-observation.outcome == 'success' }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "ci110-observation-${{ matrix.runner }}-${{ matrix.studio }}",
+              "path": "build/ci-shadow/observation.json",
+              "if-no-files-found": "error",
+              "retention-days": "14"
+            }
+          },
+          {
+            "name": "Compiler cache summary",
+            "if": "${{ always() && steps.cache-config.outcome == 'success' }}",
+            "env": {
+              "CACHE_RESTORE": "${{ steps.cache-restore.outcome }}",
+              "CACHE_EXACT_HIT": "${{ steps.cache-restore.outputs.cache-hit }}",
+              "CACHE_SAVE": "${{ steps.cache-save.outcome }}",
+              "BUILD_SECONDS": "${{ steps.build.outputs.seconds }}"
+            },
+            "run": "python3 tools/ci_ccache.py summary"
+          }
+        ]
+      },
+      "sanitizers": {
+        "runs-on": "ubuntu-24.04",
+        "steps": [
+          {
+            "uses": "actions/checkout@v4"
+          },
+          {
+            "run": "sudo apt-get update\nsudo apt-get install --assume-yes ccache cmake ninja-build g++ libsqlite3-dev protobuf-compiler libprotobuf-dev nlohmann-json3-dev python3-protobuf libopencv-dev libopencv-contrib-dev\ndpkg-query -W libopencv-dev libopencv-contrib-dev | tee -a \"$GITHUB_STEP_SUMMARY\"\n"
+          },
+          {
+            "name": "Prepare compiler cache",
+            "id": "cache-config",
+            "run": "python3 tools/ci_ccache.py prepare --studio OFF --sanitizer ON"
+          },
+          {
+            "name": "Restore compiler cache",
+            "id": "cache-restore",
+            "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            "with": {
+              "path": "${{ steps.cache-config.outputs.directory }}",
+              "key": "${{ steps.cache-config.outputs.key }}",
+              "restore-keys": "${{ steps.cache-config.outputs.prefix }}"
+            }
+          },
+          {
+            "name": "Reset compiler cache counters",
+            "run": "python3 tools/ci_ccache.py reset"
+          },
+          {
+            "run": "cmake --preset sanitizers -DPython3_EXECUTABLE=/usr/bin/python3 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          },
+          {
+            "name": "Build",
+            "id": "build",
+            "run": "python3 tools/ci_ccache.py build cmake --build --preset sanitizers --parallel 4"
+          },
+          {
+            "run": "ctest --test-dir build/sanitizers --output-on-failure",
+            "env": {
+              "ASAN_OPTIONS": "detect_leaks=1",
+              "UBSAN_OPTIONS": "halt_on_error=1"
+            }
+          },
+          {
+            "name": "Headless LeakSanitizer detector effectiveness",
+            "run": "python3 -B tests/qualification/headless-lsan/test_verifier.py build/sanitizers/bin/mantis-headless-lsan-canary /usr/bin/c++ build/sanitizers/headless-lsan-evidence",
+            "env": {
+              "ASAN_OPTIONS": "detect_leaks=1",
+              "UBSAN_OPTIONS": "halt_on_error=1"
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "name": "Prepare installed local-daemon SDK tooling",
+            "run": "python -m venv build/live75-tools\nbuild/live75-tools/bin/python -m pip install --only-binary=:all: pip==25.1.1 build==1.2.2.post1 setuptools==75.8.2 wheel==0.45.1 protoc-wheel-0==21.11 protobuf==3.20.0 PyYAML==6.0.3\n"
+          },
+          {
+            "name": "Check installed daemon fixture and workflow controls",
+            "run": "build/live75-tools/bin/python -B tests/sdk/live_daemon_test.py\nbuild/live75-tools/bin/python -B tests/ci/live_daemon_workflow_test.py\n"
+          },
+          {
+            "name": "Qualify installed SDK against real local mantisd",
+            "run": "build/live75-tools/bin/python -B tests/sdk/live_daemon.py --runtime build/sanitizers --work-dir build/live75-consumers",
+            "env": {
+              "ASAN_OPTIONS": "detect_leaks=1",
+              "UBSAN_OPTIONS": "halt_on_error=1"
+            }
+          },
+          {
+            "name": "Retain installed daemon results",
+            "if": "always()",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "live-sdk-sanitizers",
+              "path": "build/live75-consumers/results.json",
+              "if-no-files-found": "error"
+            }
+          },
+          {
+            "name": "Upload project capability diagnostics",
+            "if": "${{ always() }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "project-capabilities-sanitizers",
+              "retention-days": "14",
+              "path": "build/sanitizers/ui-m2a/capabilities*/capabilities.log\nbuild/sanitizers/ui-m2a/capabilities*/client-result.json\nbuild/sanitizers/ui-m2a/capabilities*/*-failure.log\nbuild/sanitizers/ui-m2a/capabilities*/negative-result.log\n"
+            }
+          },
+          {
+            "name": "Bound trusted compiler cache snapshot",
+            "if": "${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}",
+            "run": "python3 tools/ci_ccache.py trim"
+          },
+          {
+            "name": "Save trusted compiler cache snapshot",
+            "id": "cache-save",
+            "if": "${{ success() && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.cache-restore.outputs.cache-hit != 'true' }}",
+            "uses": "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            "with": {
+              "path": "${{ steps.cache-config.outputs.directory }}",
+              "key": "${{ steps.cache-config.outputs.key }}"
+            }
+          },
+          {
+            "name": "Record static classifier observation",
+            "id": "ci-shadow-observation",
+            "if": "${{ always() }}",
+            "env": {
+              "SHADOW_BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
+              "SHADOW_HEAD": "${{ github.event.pull_request.head.sha }}",
+              "SHADOW_PROFILE": "ubuntu-24.04-san"
+            },
+            "run": "python3 -B tools/ci_shadow_observation.py"
+          },
+          {
+            "name": "Retain screened classifier observation",
+            "if": "${{ always() && steps.ci-shadow-observation.outcome == 'success' }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "ci110-observation-sanitizers",
+              "path": "build/ci-shadow/observation.json",
+              "if-no-files-found": "error",
+              "retention-days": "14"
+            }
+          },
+          {
+            "name": "Compiler cache summary",
+            "if": "${{ always() && steps.cache-config.outcome == 'success' }}",
+            "env": {
+              "CACHE_RESTORE": "${{ steps.cache-restore.outcome }}",
+              "CACHE_EXACT_HIT": "${{ steps.cache-restore.outputs.cache-hit }}",
+              "CACHE_SAVE": "${{ steps.cache-save.outcome }}",
+              "BUILD_SECONDS": "${{ steps.build.outputs.seconds }}"
+            },
+            "run": "python3 tools/ci_ccache.py summary"
+          }
+        ]
+      }
+    }
+  },
+  "python-control.yml": {
+    "name": "python-control",
+    "on": {
+      "push": {
+        "branches": [
+          "develop",
+          "main",
+          "integration/**"
+        ]
+      },
+      "pull_request": "",
+      "workflow_dispatch": ""
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "concurrency": {
+      "group": "${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.sha || github.ref) }}",
+      "cancel-in-progress": "true"
+    },
+    "jobs": {
+      "control": {
+        "name": "Python control (${{ matrix.runner }})",
+        "strategy": {
+          "fail-fast": "false",
+          "matrix": {
+            "runner": [
+              "ubuntu-24.04",
+              "ubuntu-24.04-arm"
+            ]
+          }
+        },
+        "runs-on": "${{ matrix.runner }}",
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": "false"
+            }
+          },
+          {
+            "name": "Installed canonical-schema fixture dependencies",
+            "run": "sudo apt-get update\nsudo apt-get install --assume-yes protobuf-compiler python3-protobuf python3-yaml\n"
+          },
+          {
+            "name": "Generated bindings, real loopback peers and negative sensitivity",
+            "run": "/usr/bin/python3 -B tests/qualification/python-control/run.py --output build/python-control --negative-controls"
+          }
+        ]
+      }
+    }
+  },
+  "python-sdk.yml": {
+    "name": "python-sdk-artifacts",
+    "on": {
+      "pull_request": "",
+      "push": {
+        "branches": [
+          "develop",
+          "main",
+          "integration/**"
+        ]
+      },
+      "workflow_dispatch": ""
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "artifacts": {
+        "name": "python-artifacts (${{ matrix.python }})${{ matrix.suffix }}",
+        "runs-on": "${{ matrix.runner }}",
+        "strategy": {
+          "fail-fast": "false",
+          "matrix": {
+            "python": [
+              "3.10",
+              "3.11",
+              "3.12",
+              "3.13",
+              "3.14"
+            ],
+            "runner": [
+              "ubuntu-24.04"
+            ],
+            "machine": [
+              "x86_64"
+            ],
+            "include": [
+              {
+                "python": "3.12",
+                "runner": "ubuntu-24.04-arm",
+                "machine": "aarch64",
+                "suffix": " (native ARM64)"
+              }
+            ]
+          }
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": "false"
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "${{ matrix.python }}"
+            }
+          },
+          {
+            "name": "Install bounded binary-only qualification tools",
+            "env": {
+              "PIP_ONLY_BINARY": ":all:"
+            },
+            "run": "python -m pip install pip==25.1.1 build==1.2.2.post1 setuptools==75.8.2 wheel==0.45.1 protoc-wheel-0==21.11 protobuf==3.20.0 PyYAML==6.0.3"
+          },
+          {
+            "name": "Check runtime matrix and fail-closed qualification wiring",
+            "run": "python -B tests/ci/python_sdk_workflow_test.py"
+          },
+          {
+            "name": "Qualify source-matched installed artifacts and negative controls",
+            "run": "python -B tests/sdk/artifacts_test.py --work-dir \"$RUNNER_TEMP/python-sdk-evidence\" --expected-machine ${{ matrix.machine }} --expected-python ${{ matrix.python }}"
+          },
+          {
+            "name": "Retain command receipts and artifact evidence",
+            "if": "always()",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "python-sdk-${{ matrix.python }}-${{ matrix.machine }}",
+              "path": "${{ runner.temp }}/python-sdk-evidence/*.log\n${{ runner.temp }}/python-sdk-evidence/*.json\n${{ runner.temp }}/python-sdk-evidence/*.jsonl\n${{ runner.temp }}/python-sdk-evidence/command-regressions/\n${{ runner.temp }}/python-sdk-evidence/dist-a/*\n${{ runner.temp }}/python-sdk-evidence/dist-b/*\n${{ runner.temp }}/python-sdk-evidence/rebuilt/*\n${{ runner.temp }}/python-sdk-evidence/pip-sdist-wheel/*\n${{ runner.temp }}/python-sdk-evidence/control-before353/*\n${{ runner.temp }}/python-sdk-evidence/control-restored/*\n${{ runner.temp }}/python-sdk-evidence/frozen-inputs.zip\n",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "standalone-plugin-sdk.yml": {
+    "name": "standalone-plugin-sdk",
+    "on": {
+      "pull_request": "",
+      "push": {
+        "branches": [
+          "develop",
+          "main",
+          "integration/**"
+        ]
+      },
+      "workflow_dispatch": ""
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "jobs": {
+      "installed-sdk": {
+        "strategy": {
+          "fail-fast": "false",
+          "matrix": {
+            "runner": [
+              "ubuntu-24.04",
+              "ubuntu-24.04-arm"
+            ]
+          }
+        },
+        "runs-on": "${{ matrix.runner }}",
+        "steps": [
+          {
+            "uses": "actions/checkout@v4"
+          },
+          {
+            "name": "Qualifier failure and owned-child cleanup controls",
+            "run": "python3 -B tests/sdk/test_qualifier.py --output \"$RUNNER_TEMP/sdk-qualifier-controls\""
+          },
+          {
+            "name": "Standalone install, relocation, C/C++ contracts and strict sanitizers",
+            "run": "python3 -B tests/sdk/qualify.py --output \"$RUNNER_TEMP/sdk-installed-evidence\""
+          },
+          {
+            "name": "Retain command, origin, inventory and failure receipts",
+            "if": "${{ always() }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "standalone-sdk-${{ matrix.runner }}",
+              "retention-days": "14",
+              "path": "${{ runner.temp }}/sdk-qualifier-controls/*.json\n${{ runner.temp }}/sdk-qualifier-controls/*.log\n${{ runner.temp }}/sdk-installed-evidence/*.json\n${{ runner.temp }}/sdk-installed-evidence/*.log\n${{ runner.temp }}/sdk-installed-evidence/*/origins.txt\n${{ runner.temp }}/sdk-installed-evidence/*/compile_commands.json\n${{ runner.temp }}/sdk-installed-evidence/*/Testing/Temporary/LastTest.log\n"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "toolchain-provenance.yml": {
+    "name": "configured-toolchain",
+    "on": {
+      "pull_request": "",
+      "workflow_dispatch": ""
+    },
+    "permissions": {
+      "contents": "read"
+    },
+    "concurrency": {
+      "group": "${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}",
+      "cancel-in-progress": "true"
+    },
+    "jobs": {
+      "configured-toolchain": {
+        "name": "configured-toolchain (${{ matrix.runner }})",
+        "strategy": {
+          "fail-fast": "false",
+          "matrix": {
+            "runner": [
+              "ubuntu-24.04",
+              "ubuntu-24.04-arm"
+            ]
+          }
+        },
+        "runs-on": "${{ matrix.runner }}",
+        "timeout-minutes": "10",
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": "false"
+            }
+          },
+          {
+            "name": "Real standalone C and C++ capture and frozen verification",
+            "env": {
+              "MANTIS_PROVENANCE_TEST_ROOT": "${{ runner.temp }}/configured provenance",
+              "MANTIS_PROVENANCE_REVISION": "${{ github.sha }}"
+            },
+            "run": "# Trusted fixture setup only; the collector never resolves cache paths via PATH.\nexport MANTIS_PROVENANCE_CMAKE=\"$(command -v cmake)\"\nexport MANTIS_PROVENANCE_CTEST=\"$(command -v ctest)\"\nexport MANTIS_PROVENANCE_NINJA=\"$(command -v ninja)\"\npython3 -B tests/ci/toolchain_provenance_test.py\n"
+          },
+          {
+            "name": "Install compiler cache for isolated incremental regression",
+            "run": "sudo apt-get update\nsudo apt-get install --assume-yes --no-install-recommends ccache\n"
+          },
+          {
+            "name": "Produce isolated Ninja rebuilds",
+            "run": "python3 -B tests/ci/incremental_cache.py build \"$RUNNER_TEMP/incremental\""
+          },
+          {
+            "name": "Reject stale generated output and verify restored snapshots",
+            "run": "status=0\npython3 -B tests/ci/incremental_cache.py test-broken \"$RUNNER_TEMP/incremental\" || status=$?\ntest \"$status\" -eq 3\npython3 -B tests/ci/incremental_cache.py test-restored \"$RUNNER_TEMP/incremental\"\n"
+          }
+        ]
+      }
+    }
+  }
+}
