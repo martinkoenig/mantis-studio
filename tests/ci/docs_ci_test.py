@@ -27,6 +27,14 @@ class DocumentationPolicy(unittest.TestCase):
         self.write(REPORT, '# Observation\n\n[Peer](studio-app-bridge-pair.md)\n')
         self.write(SECOND, '# Peer\n')
         self.write('product.cpp', 'int value = 1;\n')
+        # Existing ordinary blobs: negatives must exercise policy membership,
+        # not pass solely because additions already require FULL.
+        for path in ('sdk/python/mantis/client.py', 'src/script.py', 'ui/Home.qml', 'ui/Scan.qml',
+                     'CMakeLists.txt', '.github/workflows/build.yml', '.github/workflows/test.yml',
+                     'tests/unit/test.py', 'tests/test.py', 'tests/fixtures/input.json',
+                     'tests/fixtures/test.json', 'docs/ambiguous.md', 'docs/unknown.md',
+                     'sdk/python/README.md', 'docs/client-sdk/README.md'):
+            self.write(path, '# Initial controlled input\n')
         self.write('docs/protocol/README.md', '# Control protocol\n')
         self.write('docs/adr/015-canonical-geometry-uses-millimeters-and-right-handed-coordinates.md',
                    '# ADR-015: Canonical geometry\n')
@@ -317,6 +325,7 @@ class DocumentationPolicy(unittest.TestCase):
                 run, result = self.cli(self.environment(head))
                 self.assertEqual(run.returncode, 0, result)
                 self.assert_policy(result, expected)
+                self.assertEqual([r['status'] for r in result['acquisition']['diff']['records']], ['M'])
                 if expected == 'DOCS_ONLY':
                     self.assertEqual(result['validation']['status'], 'passed')
                 else:
