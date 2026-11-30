@@ -15,4 +15,3 @@ def expression(text, context, success=True):
     if not all(isinstance(node, allowed) for node in ast.walk(tree)):
         raise ValueError("Unsupported workflow expression")
     return eval(compile(tree, "<workflow-expression>", "eval"), {"__builtins__": {}})
-
