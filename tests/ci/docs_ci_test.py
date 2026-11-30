@@ -264,7 +264,10 @@ class DocumentationPolicy(unittest.TestCase):
         self.git('commit', '-m', 'controlled link target gitlink')
         baseline = self.git('rev-parse', 'HEAD')
         self.write(REPORT, '# Another observation\n\n[Peer](studio-app-bridge-pair.md)\n')
-        result = self.result(self.commit(), base=baseline)
+        # Stage only the report: add -A would remove the index-only gitlink.
+        self.git('add', REPORT)
+        self.git('commit', '-m', 'report links to controlled gitlink')
+        result = self.result(self.git('rev-parse', 'HEAD'), base=baseline)
         self.assert_policy(result, 'DOCS_ONLY')
         self.assertIn('link-target-not-ordinary-blob', docs.validate(self.repo, result)['errors'])
 
