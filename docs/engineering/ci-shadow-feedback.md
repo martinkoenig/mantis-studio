@@ -195,3 +195,21 @@ configured/runtime completeness, representative independently adjudicated
 history, measured local feedback and OS-enforced isolation remain open. Full CI,
 independent review and all existing holds remain unchanged; this report does not
 complete #110.
+
+## Portable controlled feedback regressions
+
+The tiny configured producer remains native and sealed. Feedback positives derive
+only its two CMake processor metadata fields as an explicitly labelled x86_64
+**metadata-only controlled input** and repin that file and configured manifest.
+This is parser/replay evidence, never native x86_64 execution or hosted capture.
+Current graph mutations (including dropped consumers), sanitizer cache treatments,
+reference roots and independent pins remain part of the input. Test-owned
+mutations restore exact original bytes on cleanup, including assertion unwind;
+the original prepared receipt is never relabelled or silently rebuilt.
+
+The unmodified native input traverses the production comparison separately:
+unsupported native architectures must reject with no partial cases. A coherent
+controlled aarch64 input must also reject on x86_64. The accepted calibration
+verifier and supported production lane are unchanged. Positive assertions check
+status and case completeness before indexing, preserving the initiating rejection
+as the diagnostic. Fresh hosted native ARM64 ON/OFF qualification is still required.

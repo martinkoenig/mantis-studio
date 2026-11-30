@@ -81,3 +81,12 @@ For the proposed policy, the expected reporter (repository, app, workflow path a
 
    With all original checks intact, rehearse the aggregate's own skipped and neutral results separately, same-app success from the wrong definition, and genuine success from the reviewed definition. Record the provider conclusion and the independently enforced outcome for each: the negative cases must actually block admission, not just log a warning; the control must satisfy this obligation. If that distinction cannot be enforced, stop here. Before any approved switch, record both sets of context/app bindings and confirm the new reporter exists on current open PRs. Require it **alongside** the old checks while all still run. Only an explicit owner decision could then replace specific bindings and permit named omissions. Do not stop emitting a context while a rule still requires it. Paper examples are not that rehearsal.
 4. **Rollback order matters.** On a miss, stale policy, missing report, workflow/ruleset drift or integrity failure, stop selective admission and hold affected merges/cuts. Restore unconditional full execution first; keep every currently required context reporting truthfully, including the aggregate if ever required. Requalify affected candidates and resulting revisions on their actual identities, preserving failures. Verify the original named full jobs are present, actually ran and are app-bound before an authorized owner restores/verifies the original requirements. Only then retire a replacement context. Never delete a required reporter first, synthesize a green skipped job, bypass protection or treat rollback as proof for an earlier gap.
+
+## Narrow documentation policy observation
+
+The owner-requested [documentation-only contract](docs-only-ci.md) specifies a
+separately versioned, exact-report allowlist and committed-blob validation with an
+inactive workflow/protection/postmerge proposal. Its proposed DOCS_ONLY result
+still has effective FULL. It activates no omission and does not qualify the
+broader dependency closure, selective-feedback criteria or aggregate enforcement
+above. General product-change postmerge reduction remains unqualified.

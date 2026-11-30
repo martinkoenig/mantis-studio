@@ -6,6 +6,7 @@ All commits/refs/config mutations belong to disposable repos; no network is used
 """
 import json
 import os
+import re
 import signal
 from pathlib import Path
 import subprocess
@@ -701,6 +702,7 @@ class ConfiguredInventory(unittest.TestCase):
     def setUp(self):
         self.inv = self.copy(self.original)
         self.changed = []
+        self.addCleanup(self.path.write_bytes, self.path.read_bytes())
         self.addCleanup(self.restore)
 
     def restore(self):
@@ -1299,7 +1301,21 @@ class ConfiguredInventory(unittest.TestCase):
             receipt_path.write_bytes(self.fixture.encode(receipt))
         return result
 
-    def feedback_case(self):
+    def feedback_case(self, architecture='x86_64'):
+        # Portable parser/replay control ONLY, not a native/hosted x86_64 capture.
+        # Derive just the two processor fields from the current owned closure;
+        # retain graph/cache mutations, roots and every independent input pin.
+        # repin/restore and unittest cleanup restore exact native bytes even on
+        # assertion failure. The sealed producer and prepared receipt stay fixed.
+        if architecture is not None:
+            system, = [p for root, p in self.original_bytes
+                       if root == 'build' and p.endswith('/CMakeSystem.cmake')]
+            raw = (Path(self.inv['roots']['build']) / system).read_bytes()
+            controlled, count = re.subn(
+                rb'(set\(CMAKE_(?:HOST_)?SYSTEM_PROCESSOR ")[A-Za-z0-9_]+("\))',
+                lambda match: match[1] + architecture.encode('ascii') + match[2], raw)
+            self.assertEqual(count, 2, 'controlled system template requires both processor fields')
+            self.repin('build', system, controlled)
         corpus, observation = self.corpus_case()
         root = self.root
         p = shadow.policy
@@ -1320,7 +1336,11 @@ class ConfiguredInventory(unittest.TestCase):
                    'hosted': None}
         expectation = {'schema': 'ci110-feedback-expectation-v1', **binding,
                        'kind': 'controlled-fixture', 'necessary_test_ids': ['app-contract'],
-                       'basis': pin('feedback-basis.txt', b'Independent fixture: app links middle/core; peer does not.\n')}
+                       'basis': pin('feedback-basis.txt', (
+                           'Independent fixture: app links middle/core; peer does not.\n'
+                           + ('Unmodified native processor metadata.\n' if architecture is None else
+                              'Metadata-only controlled processor: ' + architecture +
+                              '; not native architecture execution or hosted capture.\n')).encode())}
         case = {'id': 'header-app', **binding, 'plan': pin('feedback-plan.json', corpus),
                 'plan_case_id': 'header-app', 'unavailable_plan': None, 'outcomes': outcomes,
                 'receipt': pin('feedback-receipt.json', receipt),
@@ -1342,9 +1362,49 @@ class ConfiguredInventory(unittest.TestCase):
         self.assertNotIn(str(self.root).encode(), run.stdout)
         return json.loads(run.stdout)
 
+    def compared_feedback(self, evidence, **kwargs):
+        result = self.feedback(evidence, **kwargs)
+        self.assertEqual(result['status'], 'compared', result)
+        self.assertEqual(len(result['cases']), len(evidence['cases']), result)
+        return result
+
+    def test_feedback_native_and_controlled_architecture_guards_restore(self):
+        system, = [p for root, p in self.original_bytes
+                   if root == 'build' and p.endswith('/CMakeSystem.cmake')]
+        native = self.original_bytes['build', system]
+        # A genuine unsupported native producer must fail through production.
+        evidence, _ = self.feedback_case(architecture=None)
+        native_result = self.feedback(evidence)
+        if b'CMAKE_SYSTEM_PROCESSOR "x86_64"' in native:
+            self.assertEqual(native_result['status'], 'compared', native_result)
+            unsupported_arch = 'aarch64'
+        else:
+            self.assertEqual(native_result['status'], 'rejected', native_result)
+            self.assertEqual(native_result['errors'], ['python-calibration-context-unsupported'])
+            self.assertEqual(native_result['cases'], [])
+            unsupported_arch = 'aarch64'  # controlled format, never native execution
+        evidence, _ = self.feedback_case(architecture=unsupported_arch)
+        rejected = self.feedback(evidence)
+        self.assertEqual(rejected['status'], 'rejected', rejected)
+        self.assertEqual(rejected['errors'], ['python-calibration-context-unsupported'])
+        self.assertEqual(rejected['cases'], [])
+        # Explicit assertion-failure unwind uses the same cleanup as every test.
+        try:
+            raise AssertionError('controlled unwind')
+        except AssertionError:
+            self.restore()
+            self.inv = self.copy(self.original)
+            self.changed = []
+        self.assertEqual((Path(self.inv['roots']['build']) / system).read_bytes(), native)
+        self.path.write_bytes(self.fixture.encode(self.sealed_original))
+        self.assertEqual(self.fixture.load_prepared(self.root, self.prepared_sha256)[0][0],
+                         self.sealed_original)
+        evidence, _ = self.feedback_case()
+        self.compared_feedback(evidence)
+
     def test_feedback_real_cli_full_outcomes_and_distinct_costs(self):
         evidence, _ = self.feedback_case()
-        result = self.feedback(evidence)
+        result = self.compared_feedback(evidence)
         self.assertEqual(result['status'], 'compared', result)
         case = result['cases'][0]
         self.assertEqual(case['diagnostic']['hits'], ['app-contract'])
@@ -1412,7 +1472,7 @@ class ConfiguredInventory(unittest.TestCase):
         expectation = json.loads((self.root / 'feedback-expectation.json').read_bytes())
         expectation['kind'] = 'historical-unadjudicated'
         case['expectation'] = pin('feedback-expectation.json', expectation)
-        result = self.feedback(evidence)
+        result = self.compared_feedback(evidence)
         self.assertEqual(result['cases'][0]['diagnostic']['state'], 'UNKNOWN')
         self.assertEqual(result['cases'][0]['diagnostic']['recall'], 'UNKNOWN')
         self.assertEqual(result['cases'][0]['diagnostic']['unlabelled_registered_count'], 7)
@@ -1425,7 +1485,7 @@ class ConfiguredInventory(unittest.TestCase):
         case['outcomes'] = pin('feedback-console.log', partial)
         receipt.update(outcomes_sha256=case['outcomes']['sha256'], line_range=[1, 3])
         case['receipt'] = pin('feedback-receipt.json', receipt)
-        result = self.feedback(evidence)
+        result = self.compared_feedback(evidence)
         self.assertFalse(result['cases'][0]['full_execution_complete'])
         self.assertEqual(len(result['cases'][0]['outcomes']['absent']), 6)
 
@@ -1442,7 +1502,7 @@ class ConfiguredInventory(unittest.TestCase):
         receipt['context'] = expectation['context'] = case['context']
         case['receipt'] = pin('feedback-receipt.json', receipt)
         case['expectation'] = pin('feedback-expectation.json', expectation)
-        result = self.feedback(evidence)
+        result = self.compared_feedback(evidence)
         self.assertEqual(result['status'], 'compared', result)
         row = result['cases'][0]
         self.assertFalse(row['comparison_complete'])
@@ -1513,7 +1573,7 @@ class ConfiguredInventory(unittest.TestCase):
         for necessary in ([], None):
             expectation['necessary_test_ids'] = necessary
             evidence['cases'][0]['expectation'] = pin('feedback-expectation.json', expectation)
-            result = self.feedback(evidence, cli=False)['cases'][0]
+            result = self.compared_feedback(evidence, cli=False)['cases'][0]
             self.assertEqual(result['diagnostic']['recall'], 'UNKNOWN')
             self.assertEqual(result['diagnostic']['precision'], 'UNKNOWN')
             self.assertIsNone(result['diagnostic']['denominator'])
@@ -1557,7 +1617,7 @@ class ConfiguredInventory(unittest.TestCase):
             evidence['cases'][0]['outcomes'] = pin('feedback-console.log', raw)
             receipt['outcomes_sha256'] = evidence['cases'][0]['outcomes']['sha256']
             evidence['cases'][0]['receipt'] = pin('feedback-receipt.json', receipt)
-            result = self.feedback(evidence)
+            result = self.compared_feedback(evidence)
             self.assertEqual(result['status'], 'compared', result)
             row = result['cases'][0]
             self.assertEqual(row['cost']['recorded_service_sum_seconds'], 7)
@@ -2015,7 +2075,7 @@ class ConfiguredInventory(unittest.TestCase):
         self.assertEqual(saved['decision']['impacted_test_ids'],
                          ['storage-contract', 'ui-contract'], 'static success must not hide configured MISS')
         feedback_evidence, _ = self.feedback_case()
-        feedback_miss = self.feedback(feedback_evidence)
+        feedback_miss = self.compared_feedback(feedback_evidence)
         self.assertEqual(feedback_miss['cases'][0]['diagnostic']['misses'], ['app-contract'],
                          'actual full outcomes concealed the independently necessary dropped consumer')
         self.assertEqual(feedback_miss['cases'][0]['diagnostic']['state'], 'MISS')
@@ -2024,7 +2084,10 @@ class ConfiguredInventory(unittest.TestCase):
         self.full(feedback_miss)
         self.restore(); self.changed = []; self.inv = self.copy(self.original)
         feedback_evidence, _ = self.feedback_case()
-        self.assertEqual(self.feedback(feedback_evidence)['cases'][0]['diagnostic']['state'], 'HIT')
+        self.assertEqual(self.compared_feedback(feedback_evidence)['cases'][0]['diagnostic']['state'], 'HIT')
+        # Leave the portable feedback metadata scope before comparing the native
+        # corpus identity; on ARM64 its original processor bytes are different.
+        self.restore(); self.changed = []; self.inv = self.copy(self.original)
         restored, _ = self.corpus_case(static_raw=static)
         self.assertEqual(restored, corpus, 'exact input restoration changed evidence identities')
         self.assertEqual(self.compare_corpus(restored)['cases'][0]['diagnostic']['state'], 'HIT')
