@@ -110,6 +110,7 @@ class CommittedValidator:
                 'document-nontext-or-cr')
         require(not text or text.endswith('\n'), 'document-missing-final-newline')
         fence = None
+        inline_code = False
         for line in text.splitlines():
             require(len(line) <= MAX_LINE, 'document-line-limit')
             require(line == line.rstrip(' \t'), 'document-trailing-whitespace')
@@ -117,6 +118,7 @@ class CommittedValidator:
                     'document-conflict-marker')
             marker = re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$', line)
             if marker:
+                require(not inline_code, 'unsupported-inline-code')
                 token, rest = marker.groups()
                 if fence is None:
                     fence = token
@@ -127,12 +129,17 @@ class CommittedValidator:
                 continue
             # Intentionally limited syntax. Unsupported references/HTML/destinations
             # fail explicitly rather than being silently certified as checked links.
-            require(not re.search(r'\]\[|^ {0,3}\[[^]]+\]:|<(?:a|img)\b', line, re.I),
-                    'unsupported-link-syntax')
             # Remove inline code spans; commands/content are never executed.
             require('``' not in line, 'unsupported-inline-code')
-            line = re.sub(r'`[^`]*`', '', line)
-            require('`' not in line, 'unsupported-inline-code')
+            visible = []
+            for character in line:
+                if character == '`':
+                    inline_code = not inline_code
+                elif not inline_code:
+                    visible.append(character)
+            line = ''.join(visible)
+            require(not re.search(r'\]\[|^ {0,3}\[[^]]+\]:|<(?:a|img)\b', line, re.I),
+                    'unsupported-link-syntax')
             starts = list(re.finditer(r'\]\(', line))
             links = list(re.finditer(r'!?\[[^\[\]\\]*\]\(([^()\s\\]+)\)', line))
             require(len(starts) == len(links), 'unsupported-link-syntax')
@@ -148,6 +155,7 @@ class CommittedValidator:
                 require(resolved != '..' and not resolved.startswith('../'), 'local-link-outside-tree')
                 self.entry(resolved)  # ls-tree never follows symlinks, including ancestors.
         require(fence is None, 'document-unclosed-fence')
+        require(not inline_code, 'document-unclosed-inline-code')
 
 
 def validate(repository, result):

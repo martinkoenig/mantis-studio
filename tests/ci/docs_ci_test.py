@@ -244,7 +244,8 @@ class DocumentationPolicy(unittest.TestCase):
                                ('[Space](has space.md)\n', 'unsupported-link-syntax'),
                                ('```sh\nunterminated\n', 'document-unclosed-fence'),
                                ('``unsupported span``\n', 'unsupported-inline-code'),
-                               ('`unclosed span\n', 'unsupported-inline-code'),
+                               ('`unclosed span\n', 'document-unclosed-inline-code'),
+                               ('Text `multi\nline` [Broken](missing.md)\n', 'link-target-missing-or-ambiguous'),
                                ('a' * 8193 + '\n', 'document-line-limit')]:
             with self.subTest(cause=cause):
                 self.write(REPORT, content)
@@ -262,6 +263,8 @@ class DocumentationPolicy(unittest.TestCase):
         result = self.result(self.commit())
         self.assertEqual(docs.validate(self.repo, result)['status'], 'passed')
         self.assertFalse((self.repo / 'NEVER_EXECUTE').exists())
+        self.write(REPORT, 'Text `multiline\ncode span` and `[Ref][name]` plus `<img>` and [Peer](studio-app-bridge-pair.md)\n')
+        self.assertEqual(docs.validate(self.repo, self.result(self.commit()))['status'], 'passed')
 
     def test_link_symlinks_and_gitlinks_not_followed(self):
         self.git('rm', SECOND)

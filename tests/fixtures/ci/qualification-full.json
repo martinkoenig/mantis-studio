@@ -14,23 +14,23 @@
     "studio": "",
     "target_branch": "develop",
     "tested": {
-      "commit": "ce6d547c394f374145e2d1f975b6d6e3be8578b0",
+      "commit": "4b65ce8d70600ac4e978a267bae3167f3a429cb1",
       "parents": [
-        "d83ad44e492fc7f0f45a852426b93fdb26add4c2"
+        "54f7ddd4bd5a607642412da7e119be6fbaa19f67"
       ],
-      "tree": "bfe7a5ef965b89e89b2713e7d2eb184622e5507a"
+      "tree": "cce6358ad7e13f5a11370e11b9f664a08a651d18"
     },
     "workflow_path": ".github/workflows/python-control.yml",
     "workflow_ref": "fixture/repository/.github/workflows/python-control.yml@refs/heads/develop",
-    "workflow_source_revision": "ce6d547c394f374145e2d1f975b6d6e3be8578b0"
+    "workflow_source_revision": "4b65ce8d70600ac4e978a267bae3167f3a429cb1"
   },
   "decision": "FULL",
   "diff": {
-    "base": "e60b7eff41d5369a89716fecca4477c1e5e6dd2f",
+    "base": "8a7740a2d26246267139a8832d4c7a443ed7ea33",
     "bytes": 260,
     "complete": true,
     "encoding": "git-raw-nul-v1",
-    "head": "ce6d547c394f374145e2d1f975b6d6e3be8578b0",
+    "head": "4b65ce8d70600ac4e978a267bae3167f3a429cb1",
     "record_count": 2,
     "records": [
       {
@@ -66,18 +66,18 @@
   "errors": [],
   "identities": {
     "base": {
-      "commit": "e60b7eff41d5369a89716fecca4477c1e5e6dd2f",
+      "commit": "8a7740a2d26246267139a8832d4c7a443ed7ea33",
       "parents": [
-        "ec2f03c161728ee25d772c1a440c5e3d1fffecf7"
+        "eb1795428cb32181440abfbbf1ef0fde895722af"
       ],
-      "tree": "e3791f73622d64b1b93feb5631a5193750cc66d2"
+      "tree": "151a7240ce298ec98730c80652aa345f0a3f4728"
     },
     "head": {
-      "commit": "ce6d547c394f374145e2d1f975b6d6e3be8578b0",
+      "commit": "4b65ce8d70600ac4e978a267bae3167f3a429cb1",
       "parents": [
-        "d83ad44e492fc7f0f45a852426b93fdb26add4c2"
+        "54f7ddd4bd5a607642412da7e119be6fbaa19f67"
       ],
-      "tree": "bfe7a5ef965b89e89b2713e7d2eb184622e5507a"
+      "tree": "cce6358ad7e13f5a11370e11b9f664a08a651d18"
     }
   },
   "obligations": [
@@ -111,9 +111,9 @@
     }
   ],
   "policy": {
-    "sha256": "bb24f4c32053c6fd78e32b31e5ca42137ecf1bf415fcf16382e95739735776f0",
+    "sha256": "8e4f6dd20854cdc0e335ca18f259207136b015f1b09eb2a9759473beecb7639d",
     "source_sha256": {
-      "tools/ci_docs.py": "5cac229a14befb7544ceaad86b0dbd77e608541d8708d572efc357c099cbfedd",
+      "tools/ci_docs.py": "5a9a4e7eae6b030ab1f6ed5734d9638b3fa60a143eb8177f553f5b08e6fef575",
       "tools/ci_qualification.py": "20cdb1e26d0a12d07c7f6adf61dc2410b6d99706016737f7952c05c4d51acca1",
       "tools/ci_shadow.py": "138793b401cdf15d08f92763cbfd6e2550672d91e6b7df683674cd2c4b47ca3c",
       "tools/ci_shadow_policy.py": "aa43440ed347e8bbd8ca8e1d099459b739876bb2cab99097b0340c3af3f31617"

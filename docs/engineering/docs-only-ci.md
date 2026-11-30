@@ -129,7 +129,8 @@ no conflict markers and balanced backtick/tilde fences. Code is never executed.
 
 Supported links are single-line inline `[label](destination)` including images,
 without nested/escaped labels, titles, whitespace or nested parentheses in the
-destination. Single-backtick inline spans and fenced code are outside link checking;
+destination. Single-backtick inline spans (including adjacent-line continuations) and fenced
+code are outside link checking;
 unsupported/unclosed inline spans fail explicitly. Lines are bounded to 8192
 characters before syntax scanning. HTTP(S)/mailto targets
 are counted, never fetched. Supported local destinations are ASCII relative file
