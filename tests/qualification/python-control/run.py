@@ -26,6 +26,16 @@ from google.protobuf import __version__ as protobuf_version
 from google.protobuf import descriptor_pb2
 
 ROOT = Path(__file__).resolve().parents[3]
+WORKFLOW_CONTROL_INPUTS = (
+    'tests/ci/docs_workflow_test.py',
+    'tests/ci/docs_ci_test.py',
+    'tests/ci/workflow_expression.py',
+    'tests/fixtures/ci/full-workflow-steps.json',
+    'tools/ci_qualification.py',
+    'tools/ci_docs.py',
+    'tools/ci_shadow.py',
+    'tools/ci_shadow_policy.py',
+)
 MAX_OUTPUT = 128 * 1024 * 1024
 RESERVE = 1024 * 1024 * 1024
 RECEIPT_ALLOWANCE = 32 * 1024
@@ -194,7 +204,8 @@ def main():
                "output_budget_bytes": args.output_budget_bytes, "reserve_bytes": RESERVE}
     snapshot = run / "inputs"
     snapshot.mkdir()
-    inputs = [*sorted((ROOT / "sdk/python/mantis").glob("*.py")),
+    inputs = [*(ROOT / name for name in WORKFLOW_CONTROL_INPUTS),
+              *sorted((ROOT / "sdk/python/mantis").glob("*.py")),
               ROOT / "protocol/protobuf/mantis.proto", ROOT / "tests/unit/python_control.py",
               ROOT / "tests/unit/python_job.py",
               ROOT / "tests/qualification/python-control/test_budget.py",

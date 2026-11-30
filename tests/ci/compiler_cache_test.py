@@ -26,19 +26,11 @@ spec.loader.exec_module(cache)
 WORKFLOW = yaml.load((ROOT / ".github/workflows/build.yml").read_text(), Loader=yaml.BaseLoader)
 
 
-def expression(text, context, success=True):
-    """Evaluate this workflow's boolean/string subset, after actionlint validation."""
-    text = text.strip().removeprefix("${{").removesuffix("}}").strip()
-    text = text.replace("success()", repr(success)).replace("always()", "True")
-    text = re.sub(r"(?:github|steps|runner|matrix)\.[\w.-]+",
-                  lambda match: repr(context[match.group()]), text)
-    text = text.replace("&&", " and ").replace("||", " or ")
-    tree = ast.parse(text, mode="eval")
-    allowed = (ast.Expression, ast.Constant, ast.BoolOp, ast.And, ast.Or,
-               ast.Compare, ast.Eq, ast.NotEq)
-    if not all(isinstance(node, allowed) for node in ast.walk(tree)):
-        raise ValueError("Unsupported workflow expression")
-    return eval(compile(tree, "<workflow-expression>", "eval"), {"__builtins__": {}})
+from workflow_expression import expression
+from docs_workflow_test import full_view
+
+# Verify the active exemption before applying the retained FULL-only oracles.
+WORKFLOW = full_view("build.yml", WORKFLOW)
 
 
 class WorkflowPolicy(unittest.TestCase):

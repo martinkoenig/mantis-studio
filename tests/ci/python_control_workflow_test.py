@@ -1,7 +1,8 @@
-"""Dedicated Python control CI stays native, read-only and unconditionally tested."""
+"""Dedicated Python control CI stays native, read-only and FULL obligations or verified documentation exemptions."""
 from pathlib import Path
 import unittest
 import yaml
+from docs_workflow_test import full_view
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -10,6 +11,7 @@ class Workflow(unittest.TestCase):
     def test_native_read_only_control_jobs(self):
         workflow = yaml.load((ROOT / ".github/workflows/python-control.yml").read_text(),
                              Loader=yaml.BaseLoader)
+        workflow = full_view("python-control.yml", workflow)
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(set(workflow["on"]), {"push", "pull_request", "workflow_dispatch"})
         self.assertIsNone(workflow["on"]["pull_request"] or None)
@@ -38,6 +40,7 @@ class Workflow(unittest.TestCase):
     def test_artifact_matrix_and_installed_evidence_are_preserved(self):
         workflow = yaml.load((ROOT / '.github/workflows/python-sdk.yml').read_text(),
                              Loader=yaml.BaseLoader)
+        workflow = full_view('python-sdk.yml', workflow)
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
         self.assertEqual(set(workflow['on']), {'push', 'pull_request', 'workflow_dispatch'})
         self.assertNotIn('pull_request_target', workflow['on'])

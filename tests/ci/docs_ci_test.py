@@ -1,4 +1,4 @@
-"""Real offline Git/event composition for the inactive documentation policy."""
+"""Real offline Git/event composition for the active documentation policy."""
 import json
 import os
 from pathlib import Path
@@ -27,6 +27,9 @@ class DocumentationPolicy(unittest.TestCase):
         self.write(REPORT, '# Observation\n\n[Peer](studio-app-bridge-pair.md)\n')
         self.write(SECOND, '# Peer\n')
         self.write('product.cpp', 'int value = 1;\n')
+        self.write('docs/protocol/README.md', '# Control protocol\n')
+        self.write('docs/adr/015-canonical-geometry-uses-millimeters-and-right-handed-coordinates.md',
+                   '# ADR-015: Canonical geometry\n')
         self.base = self.commit()
 
     def git(self, *args):
@@ -49,13 +52,15 @@ class DocumentationPolicy(unittest.TestCase):
 
     def result(self, head=None, **kw):
         values = dict(repository=self.repo, event='push', ref='refs/heads/develop',
-                      base=self.base, head=head or self.git('rev-parse', 'HEAD'))
+                      base=self.base, head=head or self.git('rev-parse', 'HEAD'),
+                      target_branch='develop', repository_identity='fixture/repository')
         values.update(kw)
         return docs.classify(**values)
 
     def assert_policy(self, result, proposed):
         self.assertEqual(result['proposed_qualification'], proposed, result)
-        self.assertEqual(result['effective_qualification'], 'FULL')
+        expected = proposed if result.get('validation', {}).get('status') == 'passed' else 'FULL'
+        self.assertEqual(result['effective_qualification'], expected)
         self.assertFalse(result['execution_authorized'])
         self.assertFalse(result['closure_complete'])
         self.assertFalse(result['product_tests_executed'])
@@ -69,7 +74,9 @@ class DocumentationPolicy(unittest.TestCase):
 
     def environment(self, head):
         return dict(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/develop',
-                    DOCS_BASE=self.base, DOCS_HEAD=head, GITHUB_SHA=head)
+                    DOCS_BASE=self.base, DOCS_HEAD=head, GITHUB_SHA=head,
+                    GITHUB_REPOSITORY='fixture/repository', DOCS_EVENT_REPOSITORY='fixture/repository',
+                    DOCS_BASE_REPOSITORY='fixture/repository', DOCS_TARGET_BRANCH='develop')
 
     def test_one_several_determinism_and_dirty_files(self):
         head = self.changed()
@@ -103,7 +110,9 @@ class DocumentationPolicy(unittest.TestCase):
     def test_pr_merge_event_and_parent_checkout_binding(self):
         base, head, merge = self.pr()
         env = dict(GITHUB_EVENT_NAME='pull_request', GITHUB_REF='refs/pull/7/merge',
-                   DOCS_BASE=base, DOCS_HEAD=head, GITHUB_SHA=merge)
+                   DOCS_BASE=base, DOCS_HEAD=head, GITHUB_SHA=merge, GITHUB_BASE_REF='develop',
+                   DOCS_TARGET_BRANCH='develop', GITHUB_REPOSITORY='fixture/repository',
+                   DOCS_EVENT_REPOSITORY='fixture/repository', DOCS_BASE_REPOSITORY='fixture/repository')
         run, result = self.cli(env)
         self.assertEqual(run.returncode, 0)
         self.assert_policy(result, 'DOCS_ONLY')
@@ -233,7 +242,10 @@ class DocumentationPolicy(unittest.TestCase):
                                ('[Anchor](#section)\n', 'unsupported-local-link'),
                                ('[Ref][name]\n', 'unsupported-link-syntax'),
                                ('[Space](has space.md)\n', 'unsupported-link-syntax'),
-                               ('```sh\nunterminated\n', 'document-unclosed-fence')]:
+                               ('```sh\nunterminated\n', 'document-unclosed-fence'),
+                               ('``unsupported span``\n', 'unsupported-inline-code'),
+                               ('`unclosed span\n', 'unsupported-inline-code'),
+                               ('a' * 8193 + '\n', 'document-line-limit')]:
             with self.subTest(cause=cause):
                 self.write(REPORT, content)
                 head = self.commit()
@@ -285,22 +297,50 @@ class DocumentationPolicy(unittest.TestCase):
         _, result = self.cli(env)
         self.assertIn('event-checkout-mismatch', result['reasons'])
 
-    def test_inactive_template_event_wiring(self):
-        proposal = (ROOT / 'docs/engineering/docs-only-ci.md').read_text()
-        template = proposal.split('```yaml\n', 1)[1].split('```', 1)[0]
-        for required in ('pull_request:', 'push:', 'branches: [develop]', 'contents: read',
-                         'persist-credentials: false', 'fetch-depth: 0', '--github-env --validate',
-                         'github.event.before', 'github.event.after', 'github.event.pull_request.base.sha',
-                         'github.event.pull_request.head.sha'):
-            self.assertIn(required, template)
-        for forbidden in ('pull_request_target', 'paths:', 'secrets.', 'if:', 'continue-on-error',
-                          'git push', 'apt-get', 'pip install'):
-            self.assertNotIn(forbidden, template)
-        run_body = template.split('run: |', 1)[1]
-        self.assertNotIn('${{', run_body)
-        self.assertIn('|| status=$?', run_body)
-        self.assertIn('exit "$status"', run_body)
-        self.assertFalse((ROOT / '.github/workflows/documentation.yml').exists())
+    def test_nine_documentation_and_product_categories(self):
+        cases = [
+            ('readme', 'docs/protocol/README.md', 'DOCS_ONLY'),
+            ('engineering', REPORT, 'DOCS_ONLY'),
+            ('adr', 'docs/adr/015-canonical-geometry-uses-millimeters-and-right-handed-coordinates.md', 'DOCS_ONLY'),
+            ('c++', 'product.cpp', 'FULL'), ('python', 'sdk/python/mantis/client.py', 'FULL'),
+            ('qml', 'ui/Home.qml', 'FULL'), ('cmake', 'CMakeLists.txt', 'FULL'),
+            ('workflow', '.github/workflows/build.yml', 'FULL'), ('test', 'tests/unit/test.py', 'FULL'),
+            ('fixture', 'tests/fixtures/input.json', 'FULL'), ('unknown', 'docs/ambiguous.md', 'FULL')]
+        for category, path, expected in cases:
+            with self.subTest(category=category):
+                self.git('reset', '--hard', self.base)
+                self.write(path, '# Controlled change\n')
+                head = self.commit()
+                run, result = self.cli(self.environment(head))
+                self.assertEqual(run.returncode, 0, result)
+                self.assert_policy(result, expected)
+                if expected == 'DOCS_ONLY':
+                    self.assertEqual(result['validation']['status'], 'passed')
+                else:
+                    self.assertEqual(result['validation']['status'], 'not-applicable')
+        # An eligible document cannot mask any of the independently listed controls.
+        for _, path, expected in cases:
+            if expected == 'FULL':
+                self.git('reset', '--hard', self.base)
+                self.changed()
+                self.write(path, '# Mixed input\n')
+                self.assert_policy(self.result(self.commit()), 'FULL')
+
+    def test_pr_target_and_repository_context(self):
+        base, head, merge = self.pr()
+        for target in ('main', 'release/1', '', 'develop;touch NEVER_EXECUTE'):
+            env = self.environment(head)
+            env.update(GITHUB_EVENT_NAME='pull_request', GITHUB_REF='refs/pull/7/merge',
+                       DOCS_BASE=base, GITHUB_SHA=merge, GITHUB_BASE_REF=target, DOCS_TARGET_BRANCH=target)
+            _, result = self.cli(env)
+            self.assert_policy(result, 'FULL')
+        env['DOCS_TARGET_BRANCH'] = 'develop'
+        _, result = self.cli(env)
+        self.assertIn('event-target-mismatch', result['reasons'])
+        env = self.environment(merge)
+        env['DOCS_EVENT_REPOSITORY'] = 'wrong/repository'
+        _, result = self.cli(env)
+        self.assertIn('event-repository-mismatch', result['reasons'])
 
 
 if __name__ == '__main__':

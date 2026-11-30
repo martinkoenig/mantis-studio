@@ -1,0 +1,600 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/martinkoenig/mantis-studio/ci-qualification-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "mantis-ci-qualification-v1"
+    },
+    "policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/policy"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "context": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/context"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "identities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/identity"
+        },
+        "head": {
+          "$ref": "#/$defs/identity"
+        },
+        "merge": {
+          "$ref": "#/$defs/identity"
+        }
+      },
+      "required": []
+    },
+    "diff": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/diff"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "decision": {
+      "enum": [
+        "DOCS_ONLY",
+        "FULL"
+      ]
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 1048576
+      },
+      "maxItems": 4096
+    },
+    "documentation_validation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/validation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "product_result": {
+      "enum": [
+        "NOT_REQUIRED",
+        "EXECUTED_SUCCESS",
+        "FAILED",
+        "BLOCKED"
+      ]
+    },
+    "obligations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/obligation"
+      },
+      "maxItems": 64
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 1048576
+      },
+      "maxItems": 4096
+    }
+  },
+  "required": [
+    "schema",
+    "policy",
+    "context",
+    "identities",
+    "diff",
+    "decision",
+    "reasons",
+    "documentation_validation",
+    "product_result",
+    "obligations",
+    "errors"
+  ],
+  "$defs": {
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "maxItems": 64,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "commit",
+        "tree",
+        "parents"
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "audited-documentation-v2"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_sha256": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tools/ci_docs.py": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "tools/ci_qualification.py": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "tools/ci_shadow.py": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "tools/ci_shadow_policy.py": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "tools/ci_docs.py",
+            "tools/ci_qualification.py",
+            "tools/ci_shadow.py",
+            "tools/ci_shadow_policy.py"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "sha256",
+        "source_sha256"
+      ]
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "workflow_path": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "job_id": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "check_name": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "runner": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "studio": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "python": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "machine": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "artifact_name": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "workflow_ref": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "event": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "ref": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "target_branch": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "workflow_source_revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "run_attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tested": {
+          "$ref": "#/$defs/identity"
+        }
+      },
+      "required": [
+        "repository",
+        "workflow_path",
+        "job_id",
+        "check_name",
+        "runner",
+        "studio",
+        "python",
+        "machine",
+        "artifact_name",
+        "workflow_ref",
+        "event",
+        "ref",
+        "target_branch",
+        "workflow_source_revision",
+        "run_id",
+        "run_attempt",
+        "tested"
+      ]
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "pattern": "^(?:[MADTU]|[RC][0-9]{1,3})$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "old_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1048576
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old_mode": {
+          "type": "string",
+          "pattern": "^[0-7]{6}$"
+        },
+        "new_mode": {
+          "type": "string",
+          "pattern": "^[0-7]{6}$"
+        },
+        "old_object": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "new_object": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      },
+      "required": [
+        "status",
+        "path",
+        "old_path",
+        "old_mode",
+        "new_mode",
+        "old_object",
+        "new_object"
+      ]
+    },
+    "diff": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "encoding": {
+          "const": "git-raw-nul-v1"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          },
+          "maxItems": 4096
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "complete",
+        "encoding",
+        "records",
+        "sha256",
+        "bytes",
+        "record_count",
+        "base",
+        "head"
+      ]
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "mantis-docs-validation-v2"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not-applicable"
+          ]
+        },
+        "scope": {
+          "const": "eligible-changed-documents-only"
+        },
+        "documents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "links": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1048576
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [
+        "schema",
+        "status",
+        "scope",
+        "documents",
+        "bytes",
+        "links",
+        "errors"
+      ]
+    },
+    "obligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "scope": {
+          "enum": [
+            "product",
+            "policy"
+          ]
+        },
+        "requirement": {
+          "enum": [
+            "REQUIRED",
+            "OPTIONAL",
+            "NOT_REQUIRED"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "success",
+            "failure",
+            "cancelled",
+            "skipped",
+            "missing"
+          ]
+        },
+        "conclusion": {
+          "enum": [
+            "success",
+            "failure",
+            "cancelled",
+            "skipped",
+            "missing"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "requirement",
+        "outcome",
+        "conclusion"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "product_result": {
+            "const": "NOT_REQUIRED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "policy": {
+            "type": "object"
+          },
+          "context": {
+            "type": "object",
+            "properties": {
+              "target_branch": {
+                "const": "develop"
+              },
+              "event": {
+                "enum": [
+                  "push",
+                  "pull_request"
+                ]
+              }
+            }
+          },
+          "decision": {
+            "const": "DOCS_ONLY"
+          },
+          "diff": {
+            "type": "object",
+            "properties": {
+              "complete": {
+                "const": true
+              },
+              "record_count": {
+                "minimum": 1
+              },
+              "records": {
+                "minItems": 1
+              }
+            }
+          },
+          "documentation_validation": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "passed"
+              }
+            }
+          },
+          "errors": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "product_result": {
+            "const": "EXECUTED_SUCCESS"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "policy": {
+            "type": "object"
+          },
+          "context": {
+            "type": "object"
+          },
+          "decision": {
+            "const": "FULL"
+          },
+          "errors": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "context": {
+    "artifact_name": "ci-qualification-v1-python-control-ubuntu-24.04-attempt-2",
+    "check_name": "Python control (ubuntu-24.04)",
+    "event": "push",
+    "job_id": "control",
+    "machine": "",
+    "python": "",
+    "ref": "refs/heads/develop",
+    "repository": "fixture/repository",
+    "run_attempt": 2,
+    "run_id": 123,
+    "runner": "ubuntu-24.04",
+    "studio": "",
+    "target_branch": "develop",
+    "tested": {
+      "commit": "ce6d547c394f374145e2d1f975b6d6e3be8578b0",
+      "parents": [
+        "d83ad44e492fc7f0f45a852426b93fdb26add4c2"
+      ],
+      "tree": "bfe7a5ef965b89e89b2713e7d2eb184622e5507a"
+    },
+    "workflow_path": ".github/workflows/python-control.yml",
+    "workflow_ref": "fixture/repository/.github/workflows/python-control.yml@refs/heads/develop",
+    "workflow_source_revision": "ce6d547c394f374145e2d1f975b6d6e3be8578b0"
+  },
+  "decision": "FULL",
+  "diff": {
+    "base": "e60b7eff41d5369a89716fecca4477c1e5e6dd2f",
+    "bytes": 260,
+    "complete": true,
+    "encoding": "git-raw-nul-v1",
+    "head": "ce6d547c394f374145e2d1f975b6d6e3be8578b0",
+    "record_count": 2,
+    "records": [
+      {
+        "new_mode": "100644",
+        "new_object": "20bedceed210b939771b69f49a6bde9bd9f4f9e3",
+        "old_mode": "100644",
+        "old_object": "fc8b46904eb79643e5df6d82b7117a1802127718",
+        "old_path": null,
+        "path": "docs/engineering/apt-dependency-phase-evidence.md",
+        "status": "M"
+      },
+      {
+        "new_mode": "100644",
+        "new_object": "3285b1b5b7829a2de9aa1d03577f30b3fb2110d6",
+        "old_mode": "100644",
+        "old_object": "af31bb5a4f0ffbf774b821f31926a4db3b038383",
+        "old_path": null,
+        "path": "product.cpp",
+        "status": "M"
+      }
+    ],
+    "sha256": "6740638b6f5efab8416276c34b7434d47654a813b6c63aca2e15a27754aaddf6"
+  },
+  "documentation_validation": {
+    "bytes": 0,
+    "documents": 0,
+    "errors": [],
+    "links": 0,
+    "schema": "mantis-docs-validation-v2",
+    "scope": "eligible-changed-documents-only",
+    "status": "not-applicable"
+  },
+  "errors": [],
+  "identities": {
+    "base": {
+      "commit": "e60b7eff41d5369a89716fecca4477c1e5e6dd2f",
+      "parents": [
+        "ec2f03c161728ee25d772c1a440c5e3d1fffecf7"
+      ],
+      "tree": "e3791f73622d64b1b93feb5631a5193750cc66d2"
+    },
+    "head": {
+      "commit": "ce6d547c394f374145e2d1f975b6d6e3be8578b0",
+      "parents": [
+        "d83ad44e492fc7f0f45a852426b93fdb26add4c2"
+      ],
+      "tree": "bfe7a5ef965b89e89b2713e7d2eb184622e5507a"
+    }
+  },
+  "obligations": [
+    {
+      "conclusion": "success",
+      "id": "checkout",
+      "outcome": "success",
+      "requirement": "REQUIRED",
+      "scope": "policy"
+    },
+    {
+      "conclusion": "success",
+      "id": "docs-policy",
+      "outcome": "success",
+      "requirement": "REQUIRED",
+      "scope": "policy"
+    },
+    {
+      "conclusion": "success",
+      "id": "dependencies",
+      "outcome": "success",
+      "requirement": "REQUIRED",
+      "scope": "product"
+    },
+    {
+      "conclusion": "success",
+      "id": "qualify",
+      "outcome": "success",
+      "requirement": "REQUIRED",
+      "scope": "product"
+    }
+  ],
+  "policy": {
+    "sha256": "bb24f4c32053c6fd78e32b31e5ca42137ecf1bf415fcf16382e95739735776f0",
+    "source_sha256": {
+      "tools/ci_docs.py": "5cac229a14befb7544ceaad86b0dbd77e608541d8708d572efc357c099cbfedd",
+      "tools/ci_qualification.py": "20cdb1e26d0a12d07c7f6adf61dc2410b6d99706016737f7952c05c4d51acca1",
+      "tools/ci_shadow.py": "138793b401cdf15d08f92763cbfd6e2550672d91e6b7df683674cd2c4b47ca3c",
+      "tools/ci_shadow_policy.py": "aa43440ed347e8bbd8ca8e1d099459b739876bb2cab99097b0340c3af3f31617"
+    },
+    "version": "audited-documentation-v2"
+  },
+  "product_result": "EXECUTED_SUCCESS",
+  "reasons": [
+    "ineligible-delta-entry"
+  ],
+  "schema": "mantis-ci-qualification-v1"
+}

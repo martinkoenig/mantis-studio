@@ -737,3 +737,8 @@ this interface; workflow contracts live in `compiler_cache_test.py`'s existing
 PR/push CI remain required before publication/acceptance. Historical precision/
 recall require labelled actual outcomes; all-green jobs and seeded oracles cannot
 supply them.
+
+The owner-authorized [documentation exception](docs-only-ci.md) independently
+controls workflow applicability for audited develop documentation. Static and
+configured shadow projections still retain FULL and grant no execution authority;
+their artifacts are never proof that product work executed.

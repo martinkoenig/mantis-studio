@@ -1,6 +1,12 @@
 # When could a CI job be omitted?
 
-**Proposal only — NOT ACTIVATED.** For [Issue #110, scope 6](https://github.com/martinkoenig/mantis-studio/issues/110). Today the answer is **never on the strength of the shadow decision**: FULL is unconditional, `execution_authorized=false`, `closure_complete=false`. This is not an ADR, a ruleset, a local-final qualification change or approval to implement a selector. It adds no check. The [collector reference](ci-shadow.md) describes what actually runs.
+**General selective CI remains a proposal.** For [Issue #110, scope 6](https://github.com/martinkoenig/mantis-studio/issues/110).
+The shadow dependency decision still projects unconditional FULL with
+`execution_authorized=false` and `closure_complete=false`. The owner-authorized
+[narrow documentation exception](docs-only-ci.md) is implemented separately in
+existing workflows. This broader proposal does not activate dependency-based
+product omissions, change local-final qualification or replace protection rules.
+The [collector reference](ci-shadow.md) describes the record-only analysis.
 
 ## Starting point and gaps
 
@@ -82,11 +88,13 @@ For the proposed policy, the expected reporter (repository, app, workflow path a
    With all original checks intact, rehearse the aggregate's own skipped and neutral results separately, same-app success from the wrong definition, and genuine success from the reviewed definition. Record the provider conclusion and the independently enforced outcome for each: the negative cases must actually block admission, not just log a warning; the control must satisfy this obligation. If that distinction cannot be enforced, stop here. Before any approved switch, record both sets of context/app bindings and confirm the new reporter exists on current open PRs. Require it **alongside** the old checks while all still run. Only an explicit owner decision could then replace specific bindings and permit named omissions. Do not stop emitting a context while a rule still requires it. Paper examples are not that rehearsal.
 4. **Rollback order matters.** On a miss, stale policy, missing report, workflow/ruleset drift or integrity failure, stop selective admission and hold affected merges/cuts. Restore unconditional full execution first; keep every currently required context reporting truthfully, including the aggregate if ever required. Requalify affected candidates and resulting revisions on their actual identities, preserving failures. Verify the original named full jobs are present, actually ran and are app-bound before an authorized owner restores/verifies the original requirements. Only then retire a replacement context. Never delete a required reporter first, synthesize a green skipped job, bypass protection or treat rollback as proof for an earlier gap.
 
-## Narrow documentation policy observation
+## Owner-authorized documentation exception
 
-The owner-requested [documentation-only contract](docs-only-ci.md) specifies a
-separately versioned, exact-report allowlist and committed-blob validation with an
-inactive workflow/protection/postmerge proposal. Its proposed DOCS_ONLY result
-still has effective FULL. It activates no omission and does not qualify the
-broader dependency closure, selective-feedback criteria or aggregate enforcement
-above. General product-change postmerge reduction remains unqualified.
+The [conditional documentation contract](docs-only-ci.md) is implemented across
+existing product workflows for a small audited allowlist on develop events.
+Existing check names remain; verified documentation reports product NOT_REQUIRED,
+not product PASS. Product/unknown/main/release/manual contexts retain FULL, and
+missing/failed evidence blocks omissions. No aggregate/protection replacement,
+product dependency-closure selection, or PR-to-postmerge product evidence reuse
+is active. The broader qualification and controller-verification criteria above
+remain applicable; this exception does not qualify general selective feedback.

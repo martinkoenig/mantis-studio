@@ -8,12 +8,14 @@ import tempfile
 import unittest
 
 import yaml
+from docs_workflow_test import full_view
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = 'Qualify installed SDK against real local mantisd'
 
 
 def require_wiring(workflow):
+    workflow = full_view('build.yml', workflow)
     jobs = workflow['jobs']
     assert set(jobs) == {'linux', 'sanitizers'}, 'native job inventory changed'
     matrix = jobs['linux']['strategy']['matrix']
@@ -67,7 +69,7 @@ class Wiring(unittest.TestCase):
     def test_missing_real_smoke_is_rejected_and_restoration_passes(self):
         broken = copy.deepcopy(self.workflow)
         broken['jobs']['linux']['steps'] = [s for s in broken['jobs']['linux']['steps'] if s.get('name') != NAME]
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(AssertionError, 'missing/reordered FULL obligation'):
             require_wiring(broken)
         require_wiring(self.workflow)
 
@@ -75,7 +77,7 @@ class Wiring(unittest.TestCase):
         broken = copy.deepcopy(self.workflow)
         smoke, = [s for s in broken['jobs']['linux']['steps'] if s.get('name') == NAME]
         smoke['run'] += ' || true'
-        with self.assertRaisesRegex(AssertionError, 'wrong daemon command'):
+        with self.assertRaisesRegex(AssertionError, 'FULL command/settings/evidence changed'):
             require_wiring(broken)
         require_wiring(self.workflow)
 

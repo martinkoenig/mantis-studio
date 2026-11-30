@@ -3,7 +3,9 @@
 Refs #110. The companion [`ci_shadow_feedback.py`](../../tools/ci_shadow_feedback.py)
 joins the existing source-bound [corpus replay](ci-shadow.md#pinned-impact-corpus-replay-opt-in-record-only)
 to original CTest outcomes. It is not a classifier, scheduler or executor. FULL
-and every existing final gate remain unconditional. No input command or URI runs.
+remains unconditional in this comparison. The separate
+[documentation workflow exception](docs-only-ci.md) does not consume this comparison
+as execution authority. No input command or URI runs.
 
 ## Interface and evidence contract
 

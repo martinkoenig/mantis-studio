@@ -23,7 +23,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+        id: checkout
+      - name: Classify and validate committed documentation
+        id: docs-policy
+        env:
+          CI_WORKFLOW_PATH: ".github/workflows/toolchain-provenance.yml"
+          DOCS_BASE: "${{ github.event.pull_request.base.sha || github.event.before }}"
+          DOCS_HEAD: "${{ github.event.pull_request.head.sha || github.event.after }}"
+          DOCS_TARGET_BRANCH: "${{ github.event.pull_request.base.ref || github.ref_name }}"
+          DOCS_EVENT_REPOSITORY: "${{ github.event.repository.full_name }}"
+          DOCS_BASE_REPOSITORY: "${{ github.event.pull_request.base.repo.full_name || github.repository }}"
+          CI_RUNNER: "${{ matrix.runner }}"
+        run: python3 -B tools/ci_qualification.py start
       - name: Real standalone C and C++ capture and frozen verification
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: capture
         env:
           MANTIS_PROVENANCE_TEST_ROOT: ${{ runner.temp }}/configured provenance
           MANTIS_PROVENANCE_REVISION: ${{ github.sha }}
@@ -34,12 +49,18 @@ jobs:
           export MANTIS_PROVENANCE_NINJA="$(command -v ninja)"
           python3 -B tests/ci/toolchain_provenance_test.py
       - name: Install compiler cache for isolated incremental regression
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --assume-yes --no-install-recommends ccache
       - name: Produce isolated Ninja rebuilds
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: produce
         run: python3 -B tests/ci/incremental_cache.py build "$RUNNER_TEMP/incremental"
       - name: Reject stale generated output and verify restored snapshots
+        if: ${{ steps.docs-policy.outputs.decision != 'DOCS_ONLY' }}
+        id: restore
         run: |
           status=0
           python3 -B tests/ci/incremental_cache.py test-broken "$RUNNER_TEMP/incremental" || status=$?
@@ -47,3 +68,24 @@ jobs:
           python3 -B tests/ci/incremental_cache.py test-restored "$RUNNER_TEMP/incremental"
       # Private command receipts/cache metadata are deliberately not uploaded.
       # This is not integration into Architecture or a product toolchain report.
+      - name: Verify actual qualification result
+        id: qualification-result
+        if: ${{ always() }}
+        env:
+          CI_WORKFLOW_PATH: ".github/workflows/toolchain-provenance.yml"
+          DOCS_BASE: "${{ github.event.pull_request.base.sha || github.event.before }}"
+          DOCS_HEAD: "${{ github.event.pull_request.head.sha || github.event.after }}"
+          DOCS_TARGET_BRANCH: "${{ github.event.pull_request.base.ref || github.ref_name }}"
+          DOCS_EVENT_REPOSITORY: "${{ github.event.repository.full_name }}"
+          DOCS_BASE_REPOSITORY: "${{ github.event.pull_request.base.repo.full_name || github.repository }}"
+          CI_RUNNER: "${{ matrix.runner }}"
+          CI_STEP_OUTCOMES: "${{ toJSON(steps) }}"
+        run: python3 -B tools/ci_qualification.py finish
+      - name: Retain qualification receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-qualification-v1-configured-toolchain-${{ matrix.runner }}-attempt-${{ github.run_attempt }}
+          path: build/ci-qualification/qualification.json
+          if-no-files-found: error
+          retention-days: 14

@@ -15,6 +15,7 @@ import tempfile
 import unittest
 
 import yaml
+from docs_workflow_test import full_view
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / '.github/workflows/python-sdk.yml'
@@ -34,6 +35,7 @@ def require(predicate, diagnostic):
 
 def validate(workflow):
     """Fail closed on selection, overrides, shortened gates and lost evidence."""
+    workflow = full_view('python-sdk.yml', workflow)
     require(workflow['permissions'] == {'contents': 'read'}, 'read-only permissions')
     require(set(workflow['on']) == {'pull_request', 'push', 'workflow_dispatch'}, 'events')
     require(workflow['on']['pull_request'] == '', 'unfiltered PR event')
@@ -133,40 +135,40 @@ class WorkflowContract(unittest.TestCase):
     def test_wrong_wiring_is_rejected_and_original_is_unchanged(self):
         # Independently selected realistic regressions, not expected token counts.
         mutations = [
-            ('omit 3.11', 'complete runtime matrix',
+            ('omit 3.11', 'job/profile bypass',
              lambda w: w['jobs']['artifacts']['strategy']['matrix']['python'].remove('3.11')),
-            ('omit 3.13', 'complete runtime matrix',
+            ('omit 3.13', 'job/profile bypass',
              lambda w: w['jobs']['artifacts']['strategy']['matrix']['python'].remove('3.13')),
-            ('omit native ARM', 'complete runtime matrix',
+            ('omit native ARM', 'job/profile bypass',
              lambda w: w['jobs']['artifacts']['strategy']['matrix']['include'].clear()),
-            ('fixed interpreter', 'matrix-selected interpreter',
-             lambda w: w['jobs']['artifacts']['steps'][1]['with'].update({'python-version': '3.12'})),
-            ('conditional qualifier', 'unconditional fail-closed',
-             lambda w: w['jobs']['artifacts']['steps'][4].update({'if': "matrix.python != '3.13'"})),
-            ('shortened qualifier', 'full qualifier',
-             lambda w: w['jobs']['artifacts']['steps'][4].update({'run':
+            ('fixed interpreter', 'FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'python')['with'].update({'python-version': '3.12'})),
+            ('conditional qualifier', 'unverified documentation exemption|FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'qualify').update({'if': "matrix.python != '3.13'"})),
+            ('shortened qualifier', 'FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'qualify').update({'run':
                  'python -B tests/sdk/artifacts_test.py --work-dir "$RUNNER_TEMP/python-sdk-evidence" -k archives'})),
-            ('swallowed failure', 'unconditional fail-closed',
-             lambda w: w['jobs']['artifacts']['steps'][4].update({'continue-on-error': 'true'})),
-            ('source import override', 'unconditional unmodified job',
+            ('swallowed failure', 'unverified documentation exemption|FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'qualify').update({'continue-on-error': 'true'})),
+            ('source import override', 'job/profile bypass',
              lambda w: w['jobs']['artifacts'].update({'env': {'PYTHONPATH': 'sdk/python'}})),
-            ('source builds', 'binary-only tools',
-             lambda w: w['jobs']['artifacts']['steps'][2]['env'].update({'PIP_ONLY_BINARY': ''})),
-            ('unpinned tools', 'exact pinned tools',
-             lambda w: w['jobs']['artifacts']['steps'][2].update({'run':
-                 w['jobs']['artifacts']['steps'][2]['run'].replace('protobuf==3.20.0', 'protobuf')})),
-            ('credential persistence', 'credential-free checkout',
+            ('source builds', 'FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'tools')['env'].update({'PIP_ONLY_BINARY': ''})),
+            ('unpinned tools', 'FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'tools').update({'run':
+                 next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'tools')['run'].replace('protobuf==3.20.0', 'protobuf')})),
+            ('credential persistence', 'checkout identity/history',
              lambda w: w['jobs']['artifacts']['steps'][0]['with'].update({'persist-credentials': 'true'})),
-            ('write authority', 'read-only permissions',
+            ('write authority', 'event/permissions/concurrency drift',
              lambda w: w['permissions'].update({'contents': 'write'})),
-            ('success-only upload', 'evidence on success and failure',
-             lambda w: w['jobs']['artifacts']['steps'][5].update({'if': 'success()'})),
-            ('missing cleanup receipts', 'complete runtime-separated evidence',
-             lambda w: w['jobs']['artifacts']['steps'][5]['with'].update({'path':
-                 w['jobs']['artifacts']['steps'][5]['with']['path'].replace(
+            ('success-only upload', 'unverified documentation exemption',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'evidence').update({'if': 'success()'})),
+            ('missing cleanup receipts', 'FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'evidence')['with'].update({'path':
+                 next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'evidence')['with']['path'].replace(
                      '${{ runner.temp }}/python-sdk-evidence/command-regressions/\n', '')})),
-            ('missing evidence ignored', 'complete runtime-separated evidence',
-             lambda w: w['jobs']['artifacts']['steps'][5]['with'].update({'if-no-files-found': 'warn'})),
+            ('missing evidence ignored', 'FULL command/settings/evidence changed',
+             lambda w: next(s for s in w['jobs']['artifacts']['steps'] if s.get('id') == 'evidence')['with'].update({'if-no-files-found': 'warn'})),
         ]
         validate(self.workflow)
         for name, diagnostic, mutate in mutations:

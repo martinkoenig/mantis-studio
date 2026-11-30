@@ -1,4 +1,4 @@
-"""Offline documentation policy observation. Effective qualification is always FULL."""
+"""Offline narrow documentation qualification; unknown and product deltas stay FULL."""
 import argparse
 import json
 import os
@@ -14,23 +14,33 @@ ALLOWLIST = frozenset({
     'docs/engineering/studio-bridge-build-baseline.md',
     'docs/engineering/studio-app-bridge-pair.md',
     'docs/engineering/project-capabilities-startup.md',
+    'docs/protocol/README.md',
+    'docs/adr/015-canonical-geometry-uses-millimeters-and-right-handed-coordinates.md',
 })
 MAX_DOCUMENT = 262_144
 MAX_VALIDATION_BYTES = 1_048_576
 MAX_LINKS = 256
+MAX_LINE = 8192
 
 
-def classify(repository, event, ref, base, head, merge=None, preflight_errors=()):
+def classify(repository, event, ref, base, head, merge=None, preflight_errors=(), *,
+             target_branch=None, repository_identity=None):
     """Acquire every delta entry; never invoke the dependency graph/classifier."""
     errors = list(preflight_errors)
     if any(v is not None and (not isinstance(v, str) or len(v) > 200)
-           for v in (event, ref, base, head, merge)):
+           for v in (event, ref, base, head, merge, target_branch, repository_identity)):
         errors.append('invalid-event-input')
         event, ref, base, head, merge = 'unsupported', '', '', '', None
-    if event == 'push' and ref != 'refs/heads/develop':
-        errors.append('unsupported-push-ref')
+        target_branch, repository_identity = None, None
+    if not isinstance(repository_identity, str) or not re.fullmatch(
+            r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository_identity):
+        errors.append('invalid-repository-identity')
     acquisition, _ = collect(repository, event, ref, base, head, merge, errors)
     reasons = list(acquisition['errors'])
+    if target_branch != 'develop':
+        reasons.append('unsupported-target-branch')
+    if event == 'push' and ref != 'refs/heads/develop':
+        reasons.append('unsupported-push-ref')
     policy_errors = []
     if acquisition['diff']['complete'] and not reasons:
         git = LocalGit(repository)
@@ -61,7 +71,8 @@ def classify(repository, event, ref, base, head, merge=None, preflight_errors=()
         except AcquisitionError as exc:
             policy_errors = [str(exc), *exc.cleanup_errors]
             reasons += policy_errors
-    return {'schema': 'mantis-docs-policy-v1', 'policy': 'informational-reports-v1',
+    return {'schema': 'mantis-docs-policy-v2', 'policy': 'audited-documentation-v2',
+            'repository': repository_identity, 'target_branch': target_branch,
             'proposed_qualification': 'FULL' if reasons else 'DOCS_ONLY',
             'effective_qualification': 'FULL', 'execution_authorized': False,
             'closure_complete': False, 'product_tests_executed': False,
@@ -100,6 +111,7 @@ class CommittedValidator:
         require(not text or text.endswith('\n'), 'document-missing-final-newline')
         fence = None
         for line in text.splitlines():
+            require(len(line) <= MAX_LINE, 'document-line-limit')
             require(line == line.rstrip(' \t'), 'document-trailing-whitespace')
             require(not re.match(r'^\s*(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)', line),
                     'document-conflict-marker')
@@ -118,7 +130,9 @@ class CommittedValidator:
             require(not re.search(r'\]\[|^ {0,3}\[[^]]+\]:|<(?:a|img)\b', line, re.I),
                     'unsupported-link-syntax')
             # Remove inline code spans; commands/content are never executed.
-            line = re.sub(r'(`+).*?\1', '', line)
+            require('``' not in line, 'unsupported-inline-code')
+            line = re.sub(r'`[^`]*`', '', line)
+            require('`' not in line, 'unsupported-inline-code')
             starts = list(re.finditer(r'\]\(', line))
             links = list(re.finditer(r'!?\[[^\[\]\\]*\]\(([^()\s\\]+)\)', line))
             require(len(starts) == len(links), 'unsupported-link-syntax')
@@ -138,8 +152,8 @@ class CommittedValidator:
 
 def validate(repository, result):
     """Validate only a completely eligible acquired candidate, using committed blobs."""
-    output = {'schema': 'mantis-docs-validation-v1', 'status': 'not-applicable',
-              'scope': 'eligible-changed-reports-only', 'documents': 0, 'bytes': 0, 'links': 0,
+    output = {'schema': 'mantis-docs-validation-v2', 'status': 'not-applicable',
+              'scope': 'eligible-changed-documents-only', 'documents': 0, 'bytes': 0, 'links': 0,
               'errors': []}
     if result['proposed_qualification'] != 'DOCS_ONLY':
         return output
@@ -171,7 +185,15 @@ def event_environment(env):
         return ('unsupported', '', '', '', None, ['invalid-event-input'])
     event, ref, base, head, checkout = values
     merge = checkout if event == 'pull_request' else None
-    errors = [] if event == 'pull_request' or head == checkout else ['event-checkout-mismatch']
+    errors = ['event-checkout-mismatch'] if event == 'push' and head != checkout else []
+    repository = env.get('GITHUB_REPOSITORY', '')
+    if env.get('DOCS_EVENT_REPOSITORY') != repository or env.get('DOCS_BASE_REPOSITORY') != repository:
+        errors.append('event-repository-mismatch')
+    target = env.get('DOCS_TARGET_BRANCH', '')
+    if event == 'pull_request' and target != env.get('GITHUB_BASE_REF'):
+        errors.append('event-target-mismatch')
+    if event == 'push' and ref != 'refs/heads/' + target:
+        errors.append('event-target-mismatch')
     return event, ref, base, head, merge, errors
 
 
@@ -179,19 +201,25 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repository', type=Path, default=Path('.'))
     parser.add_argument('--github-env', action='store_true')
+    parser.add_argument('--target-branch')
+    parser.add_argument('--repository-identity')
     for name in ('event', 'ref', 'base', 'head', 'merge'):
         parser.add_argument('--' + name)
     parser.add_argument('--validate', action='store_true')
     args = parser.parse_args(argv)
     if args.github_env:
-        if any(getattr(args, n) is not None for n in ('event', 'ref', 'base', 'head', 'merge')):
+        if any(getattr(args, n) is not None for n in ('event', 'ref', 'base', 'head', 'merge', 'target_branch', 'repository_identity')):
             parser.error('--github-env cannot be combined with event overrides')
         event = event_environment(os.environ)
     else:
         event = (args.event, args.ref, args.base, args.head, args.merge, [])
-    result = classify(args.repository, *event)
+    result = classify(args.repository, *event,
+                      target_branch=os.environ.get('DOCS_TARGET_BRANCH') if args.github_env else args.target_branch,
+                      repository_identity=os.environ.get('GITHUB_REPOSITORY') if args.github_env else args.repository_identity)
     if args.validate:
         result['validation'] = validate(args.repository, result)
+        result['effective_qualification'] = ('DOCS_ONLY' if result['proposed_qualification'] == 'DOCS_ONLY'
+                                             and result['validation']['status'] == 'passed' else 'FULL')
     print(json.dumps(result, sort_keys=True, separators=(',', ':'), ensure_ascii=True))
     return int(bool(result['errors']) or
                result.get('validation', {}).get('status') == 'failed')
