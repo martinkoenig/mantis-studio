@@ -259,6 +259,14 @@ class DocumentationPolicy(unittest.TestCase):
         result = self.result(head, base=baseline)
         self.assert_policy(result, 'DOCS_ONLY')
         self.assertIn('link-target-not-ordinary-blob', docs.validate(self.repo, result)['errors'])
+        self.git('rm', SECOND)
+        self.git('update-index', '--add', '--cacheinfo', '160000', self.base, SECOND)
+        self.git('commit', '-m', 'controlled link target gitlink')
+        baseline = self.git('rev-parse', 'HEAD')
+        self.write(REPORT, '# Another observation\n\n[Peer](studio-app-bridge-pair.md)\n')
+        result = self.result(self.commit(), base=baseline)
+        self.assert_policy(result, 'DOCS_ONLY')
+        self.assertIn('link-target-not-ordinary-blob', docs.validate(self.repo, result)['errors'])
 
     def test_environment_injection_and_mismatched_checkout(self):
         head = self.changed()
@@ -287,6 +295,8 @@ class DocumentationPolicy(unittest.TestCase):
             self.assertNotIn(forbidden, template)
         run_body = template.split('run: |', 1)[1]
         self.assertNotIn('${{', run_body)
+        self.assertIn('|| status=$?', run_body)
+        self.assertIn('exit "$status"', run_body)
         self.assertFalse((ROOT / '.github/workflows/documentation.yml').exists())
 
 

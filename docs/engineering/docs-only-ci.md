@@ -137,7 +137,8 @@ jobs:
           DOCS_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
         run: |
           python3 -B tests/ci/docs_ci_test.py
-          python3 -B tools/ci_docs.py --github-env --validate > documentation-policy.json
+          status=0
+          python3 -B tools/ci_docs.py --github-env --validate > documentation-policy.json || status=$?
           python3 - <<'PY'
           import json, os
           from pathlib import Path
@@ -146,7 +147,9 @@ jobs:
               f.write('Proposed: ' + r['proposed_qualification'] + '\n\n')
               f.write('Effective: FULL. No product execution authorized or proved.\n')
               f.write('Validation: ' + r['validation']['status'] + '\n')
+              f.write('Reasons: ' + ', '.join(r['reasons'] + r['validation']['errors']) + '\n')
           PY
+          exit "$status"
 ```
 
 PR/fork code and artifacts remain untrusted, including this candidate's policy
